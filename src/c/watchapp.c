@@ -79,8 +79,10 @@ static void day_load(Window *window) {
   GRect b = layer_get_bounds(root);
   int16_t w = b.size.w, h = b.size.h;
   s_date_layer = add_text(root, GRect(0, 6, w, 22), fonts_get_system_font(FONT_KEY_GOTHIC_18), GColorLightGray);
-  s_emoji_layer = add_text(root, GRect(0, 30, w, 44), fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), GColorWhite);
-  s_name_layer = add_text(root, GRect(6, 78, w - 12, h - 78 - 22), fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), GColorWhite);
+  int16_t top = h > 200 ? 78 : 66;  // smaller screens give the emoji less room
+  int16_t inset = PBL_IF_ROUND_ELSE(14, 6);
+  s_emoji_layer = add_text(root, GRect(0, 28, w, top - 30), fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD), GColorWhite);
+  s_name_layer = add_text(root, GRect(inset, top, w - 2 * inset, h - top - 22), fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), GColorWhite);
   text_layer_set_overflow_mode(s_name_layer, GTextOverflowModeWordWrap);
   s_counter_layer = add_text(root, GRect(0, h - 20, w, 18), fonts_get_system_font(FONT_KEY_GOTHIC_14), GColorDarkGray);
 }
@@ -166,6 +168,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
 
 int main(void) {
   WatchInfoVersion v = watch_info_get_firmware_version();
+  APP_LOG(APP_LOG_LEVEL_INFO, "firmware %d.%d.%d", v.major, v.minor, v.patch);
   s_has_emoji = v.major > 4 || (v.major == 4 && v.minor >= 33);  // earlier firmware draws a box
 
   calendar_list_load(&s_list);
