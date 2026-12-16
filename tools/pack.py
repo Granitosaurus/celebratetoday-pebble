@@ -3,6 +3,7 @@
 
     python3 tools/pack.py https://celebratetoday.app/api/calendars/1/export.json?full=1 resources/official.bin
     python3 tools/pack.py export.json out.bin
+    python3 tools/pack.py <export> out.bin --desc 60     # clip descriptions (app-store size cap)
 
 Layout (little endian), shared by the C reader (src/c/calendar.c) and the phone
 (src/pkjs/pack.js builds the same thing for the 14-day window):
@@ -59,7 +60,13 @@ def pack(payload: dict) -> bytes:
 
 
 def main() -> None:
-    src, dest = sys.argv[1:3]
+    args = sys.argv[1:]
+    global DESC_MAX
+    if "--desc" in args:
+        i = args.index("--desc")
+        DESC_MAX = int(args[i + 1])
+        del args[i : i + 2]
+    src, dest = args[:2]
     if src.startswith("http"):
         req = urllib.request.Request(src, headers={"User-Agent": "celebratetoday-watchapp-pack"})
         with urllib.request.urlopen(req) as r:

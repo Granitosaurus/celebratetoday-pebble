@@ -30,8 +30,9 @@ use `uvx --from pebble-tool pebble ...` for the SDK commands and the build.
 Calendars come from the website's export, `GET /api/calendars/<id>/export.json?full=1`
 (JSON, ETag). Two binary forms, both defined in `tools/pack.py` and read by `src/c/calendar.c`:
 
-- **Bundled Official**: `tools/pack.py` turns the export into `resources/official.bin` (84 KB;
-  the store allows 256 KB of resources). Regenerate it when the Official calendar changes:
+- **Bundled Official**: `tools/pack.py` turns the export into `resources/official.bin` (about
+  340 KB with full descriptions; the watch allows 1 MB of resources, but the Pebble app store
+  only 256 KB: for a store build pack with `--desc 60`, which gives 222 KB). Regenerate it when the Official calendar changes:
 
   ```sh
   python3 tools/pack.py 'https://celebratetoday.app/api/calendars/1/export.json?full=1' resources/official.bin
