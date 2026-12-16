@@ -24,6 +24,8 @@ function fetchCalendar(id, done) {
   var xhr = new XMLHttpRequest();
   xhr.open('GET', SITE + '/api/calendars/' + id + '/export.json?full=1');
   if (entry && entry.etag) xhr.setRequestHeader('If-None-Match', entry.etag);
+  var token = load('token', '');
+  if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
   xhr.timeout = 15000;
   xhr.onload = function () {
     if (xhr.status === 304 && entry) {
@@ -38,6 +40,7 @@ function fetchCalendar(id, done) {
         return done(entry);
       } catch (e) {}
     }
+    if (xhr.status === 401) save('token', '');  // revoked on the website
     done(entry);  // 404 (made private?) or an error: keep what we have
   };
   xhr.onerror = xhr.ontimeout = function () { done(entry); };
@@ -170,21 +173,16 @@ function sync() {
 }
 
 // ------------------------------------------------------------------ settings page
+// The settings page (config.html, bundled in the app) reads and writes the choices here.
 
 Pebble.addEventListener('ready', sync);
 
-Pebble.addEventListener('showConfiguration', function () {
-  var ids = load('cals', []).map(function (c) { return c.id; }).join(',');
-  Pebble.openURL(SITE + '/pebble/config?selected=' + ids);
-});
-
-Pebble.addEventListener('webviewclosed', function (e) {
-  if (!e || !e.response) return;
-  try {
-    var parsed = JSON.parse(decodeURIComponent(e.response));
-    if (parsed && parsed.cals) {
-      save('cals', parsed.cals.map(function (c) { return { id: c.id, name: c.name }; }));
-      sync();
-    }
-  } catch (err) {}
+Pebble.addEventListener('configmessage', function (e) {
+  var m = (e && (e.message || e.data)) || e || {};
+  if (m.type === 'save') {
+    save('cals', (m.cals || []).slice(0, 5).map(function (c) { return { id: c.id, name: c.name }; }));
+    save('token', m.token || '');
+    sync();
+  }
+  e.respond({ cals: load('cals', []), token: load('token', ''), ok: true });
 });

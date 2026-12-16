@@ -25,5 +25,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          cp build/watchapp.pbw celebratetoday.pbw
+          cp build/celebratetoday-pebble.pbw celebratetoday.pbw
           gh release create "$TAG" celebratetoday.pbw --repo "$GITHUB_REPOSITORY" --generate-notes --title "$TAG"

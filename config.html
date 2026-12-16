@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Celebrate Today</title>
+<style>
+  :root { color-scheme: light dark; --accent: #e8590c; }
+  body { font: 16px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 34rem; margin-inline: auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 22px 0 8px; }
+  p, .hint { color: GrayText; font-size: .9rem; margin: 4px 0 10px; }
+  ul { list-style: none; padding: 0; margin: 0; }
+  li label { display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); border-radius: 10px; margin-bottom: 6px; }
+  li .emoji { font-size: 1.5rem; }
+  li .name { flex: 1; } li small { display: block; color: GrayText; }
+  input[type=checkbox] { width: 1.2rem; height: 1.2rem; }
+  input[type=search] { width: 100%; box-sizing: border-box; padding: 9px; font-size: 1rem; margin-bottom: 8px; }
+  button { font-size: 1rem; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--accent); background: transparent; color: inherit; margin: 4px 6px 4px 0; }
+  button.primary { background: var(--accent); color: #fff; }
+  .code { font: 700 1.6rem ui-monospace, monospace; letter-spacing: .15em; }
+  #status { position: sticky; bottom: 0; padding: 10px 0; background: Canvas; }
+  .err { color: #c92a2a; }
+</style></head><body>
+<h1>Celebrate Today</h1>
+<p>The Official calendar is always on the watch and works without your phone. Add up to <span id="max">5</span> more; the phone keeps them up to date and leaves the next days on the watch.</p>
+
+<section id="account">
+  <h2>Your calendars</h2>
+  <div id="account-body"><p>Loading…</p></div>
+</section>
+
+<section>
+  <h2>Public calendars</h2>
+  <input id="search" type="search" placeholder="Search calendars" autocomplete="off">
+  <ul id="directory"><li><p>Loading…</p></li></ul>
+</section>
+
+<div id="status"><button id="save" class="primary">Save to watch</button><span id="msg" class="hint"></span></div>
+
+<script>
+const SITE = "https://celebratetoday.app";
+const MAX = 5;
+const $ = (id) => document.getElementById(id);
+const state = { chosen: new Map(), token: "", acct: "", mine: [], directory: [] };
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const say = (text, err) => { $("msg").textContent = text; $("msg").className = "hint" + (err ? " err" : ""); };
+const toPkjs = (message) => Pebble.sendMessage("pkjs", message);
+
+function row(c, extra) {
+  const checked = state.chosen.has(c.id) ? "checked" : "";
+  return `<li><label><input type="checkbox" data-id="${c.id}" data-name="${esc(c.name)}" ${checked}>
+    <span class="emoji">${esc(c.emoji || "📅")}</span>
+    <span class="name">${esc(c.name)}<small>${c.events} events${c.by ? " · " + esc(c.by) : ""}${extra || ""}</small></span></label></li>`;
+}
+
+function render() {
+  const q = $("search").value.trim().toLowerCase();
+  $("directory").innerHTML = state.directory.filter((c) => c.name.toLowerCase().includes(q)).map((c) => row(c)).join("")
+    || "<li><p>No public calendars match.</p></li>";
+  const body = $("account-body");
+  if (state.token && state.mine.length) {
+    body.innerHTML = `<p>Linked to <b>@${esc(state.acct)}</b> (including private calendars).
+      <button id="unlink">Unlink this phone</button></p><ul>${state.mine.map((c) => row(c, c.visibility === "private" ? " · private" : "")).join("")}</ul>`;
+    $("unlink").onclick = unlink;
+  } else if (state.token) {
+    body.innerHTML = `<p>Linked to <b>@${esc(state.acct || "your account")}</b>, but there are no calendars yet. Make one on celebratetoday.app. <button id="unlink">Unlink</button></p>`;
+    $("unlink").onclick = unlink;
+  } else {
+    body.innerHTML = `<p>Link your account to use your own calendars, private ones too.</p><button id="link">Link my account</button><div id="linking"></div>`;
+    $("link").onclick = link;
+  }
+}
+
+document.addEventListener("change", (e) => {
+  const box = e.target;
+  if (!box.matches("input[type=checkbox][data-id]")) return;
+  const id = Number(box.dataset.id);
+  if (box.checked) {
+    if (state.chosen.size >= MAX) { box.checked = false; say(`At most ${MAX} calendars.`, true); return; }
+    state.chosen.set(id, box.dataset.name);
+  } else state.chosen.delete(id);
+  say("");
+  // the same calendar can be in both lists
+  for (const other of document.querySelectorAll(`input[data-id="${id}"]`)) other.checked = box.checked;
+});
+$("search").addEventListener("input", render);
+
+async function save(quiet) {
+  const cals = [...state.chosen].map(([id, name]) => ({ id, name }));
+  try {
+    await toPkjs({ type: "save", cals, token: state.token });
+    if (!quiet) say("Saved. Open the app on the watch: it syncs when it starts.");
+  } catch (err) { say("Could not reach the Pebble app: " + err, true); }
+}
+$("save").onclick = () => save(false);
+
+async function loadMine() {
+  if (!state.token) return;
+  try {
+    const r = await fetch(SITE + "/api/pebble/me", { method: "POST", body: new URLSearchParams({ token: state.token }) });
+    if (r.status === 401) { state.token = ""; state.mine = []; await save(true); say("This phone was unlinked on the website. Link it again to use your own calendars.", true); return; }
+    const me = await r.json();
+    state.acct = me.acct; state.mine = me.calendars;
+  } catch (err) { say("Could not load your calendars (offline?).", true); }
+}
+
+async function link() {
+  const box = $("linking");
+  box.innerHTML = "<p>Starting…</p>";
+  try {
+    const r = await fetch(SITE + "/api/pebble/link", { method: "POST" });
+    const info = await r.json();
+    box.innerHTML = `<p>Log in on celebratetoday.app and confirm this code:</p><p class="code">${esc(info.code)}</p>
+      <button id="openbrowser" class="primary">Open in browser</button>
+      <p class="hint">If nothing opens, go to ${SITE.replace("https://", "")}/pebble/link and type the code. Keep this page open.</p>`;
+    $("openbrowser").onclick = () => Pebble.openUrl(info.url);
+    Pebble.openUrl(info.url);
+    const until = Date.now() + info.expires_in * 1000;
+    while (Date.now() < until) {
+      await new Promise((ok) => setTimeout(ok, 2500));
+      const s = await (await fetch(SITE + "/api/pebble/link/" + info.code)).json();
+      if (s.status === "linked") {
+        state.token = info.token;
+        await save(true);
+        await loadMine();
+        render();
+        say("Linked.");
+        return;
+      }
+      if (s.status !== "pending") break;
+    }
+    box.innerHTML = '<p class="err">The code expired. Try again.</p><button id="link2">Link my account</button>';
+    $("link2").onclick = link;
+  } catch (err) { box.innerHTML = `<p class="err">Could not start linking: ${esc(err)}</p>`; }
+}
+
+async function unlink() {
+  state.token = ""; state.mine = []; state.acct = "";
+  await save(true);
+  render();
+  say("Unlinked on this phone. Remove the watch on celebratetoday.app/my/watches to revoke it for good.");
+}
+
+(async function start() {
+  $("max").textContent = MAX;
+  try {
+    const saved = await toPkjs({ type: "get" });
+    for (const c of saved.cals || []) state.chosen.set(c.id, c.name);
+    state.token = saved.token || "";
+  } catch (err) { say("Could not read the saved settings: " + err, true); }
+  render();
+  try { state.directory = await (await fetch(SITE + "/api/pebble/calendars")).json(); }
+  catch (err) { $("directory").innerHTML = '<li><p class="err">Could not load the directory (offline?).</p></li>'; }
+  await loadMine();
+  render();
+})();
+</script></body></html>

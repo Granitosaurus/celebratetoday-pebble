@@ -38,9 +38,6 @@
         }
       ]
     },
-    "capabilities": [
-      "configurable"
-    ],
     "usesPermissions": [
       {
         "name": "Internet",
@@ -52,7 +49,8 @@
         "reason": "To keep your chosen calendars up to date",
         "required": true
       }
-    ]
+    ],
+    "configPage": "config.html"
   },
   "description": "Celebrate Today: the day's events from celebratetoday.app on your Pebble"
 }
