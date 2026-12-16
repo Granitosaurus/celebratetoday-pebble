@@ -66,7 +66,7 @@ function dayOfYear(m, d) {
   return n + d - 1;
 }
 
-function block(events, year) {
+function block(events, year, withDesc) {
   var out = [];
   var kept = [];
   for (var i = 0; i < events.length && kept.length < 24; i++) {
@@ -75,7 +75,7 @@ function block(events, year) {
   out.push(kept.length);
   kept.forEach(function (e) {
     out.push(0, 0);  // year 0: the year filter was applied here
-    [clip(e.n, 80), e.e || '', (e.s || '').slice(0, 2), clip(e.d || '', 80)].forEach(function (s) {
+    [clip(e.n, 80), e.e || '', (e.s || '').slice(0, 2), withDesc ? clip(e.d || '', 110) : ''].forEach(function (s) {
       out = out.concat(utf8(s), [0]);
     });
   });
@@ -91,7 +91,8 @@ function windowBlob(payload, budget) {
   var size = 4 + 2;
   for (var n = 0; n < 30; n++) {
     var key = pad2(day.getMonth() + 1) + '-' + pad2(day.getDate());
-    var b = block((payload.days || {})[key] || [], day.getFullYear());
+    // Descriptions are long: only today's and tomorrow's fit in 4 KB next to two weeks of names.
+    var b = block((payload.days || {})[key] || [], day.getFullYear(), n === 1 || n === 2);
     if (size + 2 + b.length > budget && n >= 1) break;
     blocks.push(b);
     size += 2 + b.length;

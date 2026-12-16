@@ -42,7 +42,7 @@ static void render(void) {
   }
   const Event *e = &s_day.events[s_index];
   if (s_has_emoji) text_layer_set_text(s_emoji_layer, e->emoji);
-  text_layer_set_text(s_name_layer, !s_show_desc ? e->name : e->desc[0] ? e->desc : "No description");
+  text_layer_set_text(s_name_layer, !s_show_desc ? e->name : e->desc[0] ? e->desc : s_source == 0 ? "No description" : "No description stored for this day");
   text_layer_set_font(s_name_layer, fonts_get_system_font(s_show_desc ? FONT_KEY_GOTHIC_18 : FONT_KEY_GOTHIC_24_BOLD));
   snprintf(s_counter_buf, sizeof(s_counter_buf), "%d of %d", s_index + 1, s_day.count);
   text_layer_set_text(s_counter_layer, s_counter_buf);
