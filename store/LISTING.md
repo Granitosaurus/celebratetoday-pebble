@@ -4,7 +4,7 @@
 **Category:** Daily / Utilities
 **Source:** https://github.com/Granitosaurus/celebratetoday-pebble
 **Website:** https://celebratetoday.app
-**Icons:** `icon-large.png` (144x144), `icon-small.png` (48x48)
+**Icons:** `icon-large.png` (144x144), `icon-small.png` (80x80)
 
 ## Short description
 Today's holidays, observances and fun events, with emoji. Works offline.
