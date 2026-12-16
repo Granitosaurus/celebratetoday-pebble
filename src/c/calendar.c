@@ -5,6 +5,7 @@
 #define CHUNK 240
 #define MAX_CHUNKS 16
 #define SLOT_KEY(slot, chunk) (100 + (slot) * MAX_CHUNKS + (chunk))
+#define META_KEY(slot) (300 + (slot))  // total bytes the phone announced for the slot
 
 static const uint8_t MONTH_DAYS[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
@@ -78,12 +79,17 @@ bool window_has(int slot) { return persist_exists(SLOT_KEY(slot, 0)); }
 static bool window_open(int slot) {
   if (s_win_slot == slot && s_win) return true;
   window_cache_drop();
-  if (!window_has(slot)) return false;
+  if (!window_has(slot) || !persist_exists(META_KEY(slot))) return false;
   uint8_t *buf = malloc(CHUNK * MAX_CHUNKS);
   if (!buf) return false;
   int len = 0;
   for (int c = 0; c < MAX_CHUNKS && persist_exists(SLOT_KEY(slot, c)); c++) {
     len += persist_read_data(SLOT_KEY(slot, c), buf + len, CHUNK);
+  }
+  // a transfer that stopped half way must not look like a window with quiet days
+  if (len != persist_read_int(META_KEY(slot))) {
+    free(buf);
+    return false;
   }
   s_win = buf;
   s_win_slot = slot;
@@ -91,12 +97,15 @@ static bool window_open(int slot) {
   return true;
 }
 
-void window_store_chunk(int slot, int offset, const uint8_t *data, int len) {
+void window_store_chunk(int slot, int offset, int total, const uint8_t *data, int len) {
+  if (slot < 0 || slot > MAX_CUSTOM || offset < 0 || offset % CHUNK != 0 || len < 0 || len > CHUNK) return;
   if (offset == 0) {  // a new transfer replaces the old window
     for (int c = 0; c < MAX_CHUNKS; c++) persist_delete(SLOT_KEY(slot, c));
+    persist_delete(META_KEY(slot));
+    if (total > 0 && total <= CHUNK * MAX_CHUNKS) persist_write_int(META_KEY(slot), total);
   }
   int c = offset / CHUNK;
-  if (c < MAX_CHUNKS && len > 0) persist_write_data(SLOT_KEY(slot, c), data, len);
+  if (total > 0 && c < MAX_CHUNKS && len > 0) persist_write_data(SLOT_KEY(slot, c), data, len);
   if (s_win_slot == slot) window_cache_drop();
 }
 
@@ -120,12 +129,14 @@ void calendar_list_load(CalendarList *list) {
 // Window blob: u8 start month, u8 start day, u8 ndays, u8 0, u16 offset[ndays + 1], blocks.
 static bool load_window(Day *day, int slot, int month, int mday, int year) {
   if (!window_open(slot) || s_win_len < HEADER) return false;
-  int ndays = s_win[2];
-  int idx = (day_of_year(month, mday) - day_of_year(s_win[0], s_win[1]) + DAYS) % DAYS;
+  int sm = s_win[0], sd = s_win[1], ndays = s_win[2];
+  if (sm < 1 || sm > 12 || sd < 1 || sd > MONTH_DAYS[sm - 1]) return false;
+  int idx = ((day_of_year(month, mday) - day_of_year(sm, sd)) % DAYS + DAYS) % DAYS;
   if (idx >= ndays || s_win_len < HEADER + 2 * (ndays + 1)) return false;
   const uint8_t *o = s_win + HEADER + 2 * idx;
   int from = o[0] | (o[1] << 8), to = o[2] | (o[3] << 8);
-  if (to > s_win_len || from >= to) return true;  // inside the window, no events
+  if (from > to || to > s_win_len) return false;  // damaged: say "not on the watch", not "no events"
+  if (from == to) return true;                    // inside the window, no events
   parse(day, s_win + from, to - from, year);
   return true;
 }

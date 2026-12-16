@@ -6,7 +6,7 @@
     python3 tools/pack.py <export> out.bin --desc 60     # clip descriptions (app-store size cap)
 
 Layout (little endian), shared by the C reader (src/c/calendar.c) and the phone
-(src/pkjs/pack.js builds the same thing for the 14-day window):
+(src/pkjs/index.js builds the same block format for the phone's window):
 
     "CT" u8 version(1) u8 0
     u32 offset[367]          block of day i is offset[i]..offset[i+1] (leap-year day order)
@@ -33,12 +33,31 @@ def clip(s: str, limit: int) -> bytes:
     return b[: limit - 3].decode("utf-8", "ignore").rstrip().encode("utf-8") + "…".encode("utf-8")
 
 
+MAX_EVENTS = 24  # DAY_MAX_EVENTS in calendar.h
+MAX_BLOCK = 4096  # the watch refuses bigger days
+
+
+def text(value: str, limit: int) -> bytes:
+    return clip(value.replace("\0", ""), limit)
+
+
 def block(events: list[dict]) -> bytes:
-    out = bytearray([min(len(events), 255)])
-    for e in events[:255]:
-        out += struct.pack("<H", e.get("y") or 0)
-        for part in (clip(e["n"], NAME_MAX), e.get("e", "").encode(), e.get("s", "")[:2].encode(), clip(e.get("d", ""), DESC_MAX)):
-            out += part + b"\0"
+    out = bytearray([0])
+    count = 0
+    for e in events[:MAX_EVENTS]:
+        item = struct.pack("<H", e.get("y") or 0)
+        for part in (
+            text(e["n"], NAME_MAX),
+            e.get("e", "").replace("\0", "").encode(),
+            e.get("s", "")[:2].encode(),
+            text(e.get("d", ""), DESC_MAX),
+        ):
+            item += part + b"\0"
+        if len(out) + len(item) > MAX_BLOCK:
+            break  # a day that big would be shown empty, so cut it instead
+        out += item
+        count += 1
+    out[0] = count
     return bytes(out)
 
 

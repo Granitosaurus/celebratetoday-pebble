@@ -25,5 +25,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          cp build/celebratetoday-pebble.pbw celebratetoday.pbw
+          want="v$(jq -r .version package.json)"
+          [ "$TAG" = "$want" ] || { echo "tag $TAG does not match package.json version ($want)"; exit 1; }
+          cp build/*.pbw celebratetoday.pbw
           gh release create "$TAG" celebratetoday.pbw --repo "$GITHUB_REPOSITORY" --generate-notes --title "$TAG"

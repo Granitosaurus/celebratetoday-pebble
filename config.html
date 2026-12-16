@@ -40,7 +40,7 @@
 const SITE = "https://celebratetoday.app";
 const MAX = 5;
 const $ = (id) => document.getElementById(id);
-const state = { chosen: new Map(), token: "", acct: "", mine: [], directory: [] };
+const state = { chosen: new Map(), token: "", acct: "", mine: [], directory: [], open: new Set() };
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const say = (text, err) => { $("msg").textContent = text; $("msg").className = "hint" + (err ? " err" : ""); };
@@ -53,10 +53,12 @@ function row(c, extra) {
     <span class="name">${esc(c.name)}<small>${c.events} events${c.by ? " · " + esc(c.by) : ""}${extra || ""}</small></span></label></li>`;
 }
 
-function render() {
-  const q = $("search").value.trim().toLowerCase();
-  $("directory").innerHTML = state.directory.filter((c) => c.name.toLowerCase().includes(q)).map((c) => row(c)).join("")
+function renderDirectory() {
+  $("directory").innerHTML = state.directory.map((c) => row(c)).join("")
     || "<li><p>No public calendars match.</p></li>";
+}
+
+function renderAccount() {
   const body = $("account-body");
   if (state.token && state.mine.length) {
     body.innerHTML = `<p>Linked to <b>@${esc(state.acct)}</b> (including private calendars).
@@ -71,6 +73,8 @@ function render() {
   }
 }
 
+function render() { renderDirectory(); renderAccount(); }
+
 document.addEventListener("change", (e) => {
   const box = e.target;
   if (!box.matches("input[type=checkbox][data-id]")) return;
@@ -83,7 +87,22 @@ document.addEventListener("change", (e) => {
   // the same calendar can be in both lists
   for (const other of document.querySelectorAll(`input[data-id="${id}"]`)) other.checked = box.checked;
 });
-$("search").addEventListener("input", render);
+let searching;
+$("search").addEventListener("input", () => {
+  clearTimeout(searching);
+  searching = setTimeout(loadDirectory, 300);
+});
+
+async function loadDirectory() {
+  try {
+    const q = encodeURIComponent($("search").value.trim());
+    const r = await fetch(SITE + "/api/pebble/calendars?q=" + q);
+    if (!r.ok) throw new Error(r.status);
+    state.directory = await r.json();
+    for (const c of state.directory) state.open.add(c.id);
+    renderDirectory();
+  } catch (err) { $("directory").innerHTML = '<li><p class="err">Could not load the directory (offline?).</p></li>'; }
+}
 
 async function save(quiet) {
   const cals = [...state.chosen].map(([id, name]) => ({ id, name }));
@@ -94,23 +113,42 @@ async function save(quiet) {
 }
 $("save").onclick = () => save(false);
 
+// Forget the calendars that only a linked account could read (they would sit in the list,
+// unseen, counting toward the limit, and their cached copy would stay on the phone).
+function dropPrivateChoices() {
+  for (const id of [...state.chosen.keys()]) if (!state.open.has(id)) state.chosen.delete(id);
+  state.mine = [];
+}
+
 async function loadMine() {
   if (!state.token) return;
   try {
     const r = await fetch(SITE + "/api/pebble/me", { method: "POST", body: new URLSearchParams({ token: state.token }) });
-    if (r.status === 401) { state.token = ""; state.mine = []; await save(true); say("This phone was unlinked on the website. Link it again to use your own calendars.", true); return; }
+    if (r.status === 401) {
+      state.token = "";
+      dropPrivateChoices();
+      await save(true);
+      renderDirectory();
+      say("This phone was unlinked on the website. Link it again to use your own calendars.", true);
+      return;
+    }
+    if (!r.ok) throw new Error(r.status);
     const me = await r.json();
-    state.acct = me.acct; state.mine = me.calendars;
+    state.acct = me.acct; state.mine = me.calendars || [];
   } catch (err) { say("Could not load your calendars (offline?).", true); }
 }
 
+let linking = false;
 async function link() {
+  if (linking) return;
+  linking = true;
   const box = $("linking");
   box.innerHTML = "<p>Starting…</p>";
   try {
     const r = await fetch(SITE + "/api/pebble/link", { method: "POST" });
+    if (!r.ok) throw new Error(r.status === 429 ? "too many tries, wait a minute" : r.status);
     const info = await r.json();
-    box.innerHTML = `<p>Log in on celebratetoday.app and confirm this code:</p><p class="code">${esc(info.code)}</p>
+    box.innerHTML = `<p>Log in on celebratetoday.app and confirm this code. Only confirm it if you just tapped the button here:</p><p class="code">${esc(info.code)}</p>
       <button id="openbrowser" class="primary">Open in browser</button>
       <p class="hint">If nothing opens, go to ${SITE.replace("https://", "")}/pebble/link and type the code. Keep this page open.</p>`;
     $("openbrowser").onclick = () => Pebble.openUrl(info.url);
@@ -118,24 +156,29 @@ async function link() {
     const until = Date.now() + info.expires_in * 1000;
     while (Date.now() < until) {
       await new Promise((ok) => setTimeout(ok, 2500));
-      const s = await (await fetch(SITE + "/api/pebble/link/" + info.code)).json();
+      let s;
+      try { s = await (await fetch(SITE + "/api/pebble/link/" + info.code)).json(); }
+      catch (err) { continue; }  // a network blip: the link may still go through, keep polling
       if (s.status === "linked") {
         state.token = info.token;
         await save(true);
         await loadMine();
-        render();
+        renderAccount();
         say("Linked.");
+        linking = false;
         return;
       }
       if (s.status !== "pending") break;
     }
     box.innerHTML = '<p class="err">The code expired. Try again.</p><button id="link2">Link my account</button>';
-    $("link2").onclick = link;
-  } catch (err) { box.innerHTML = `<p class="err">Could not start linking: ${esc(err)}</p>`; }
+    $("link2").onclick = () => { linking = false; link(); };
+  } catch (err) { box.innerHTML = `<p class="err">Could not start linking: ${esc(err.message || err)}</p><button id="link2">Try again</button>`; $("link2").onclick = () => { linking = false; link(); }; }
+  linking = false;
 }
 
 async function unlink() {
-  state.token = ""; state.mine = []; state.acct = "";
+  state.token = ""; state.acct = "";
+  dropPrivateChoices();
   await save(true);
   render();
   say("Unlinked on this phone. Remove the watch on celebratetoday.app/my/watches to revoke it for good.");
@@ -149,9 +192,8 @@ async function unlink() {
     state.token = saved.token || "";
   } catch (err) { say("Could not read the saved settings: " + err, true); }
   render();
-  try { state.directory = await (await fetch(SITE + "/api/pebble/calendars")).json(); }
-  catch (err) { $("directory").innerHTML = '<li><p class="err">Could not load the directory (offline?).</p></li>'; }
+  await loadDirectory();
   await loadMine();
-  render();
+  renderAccount();
 })();
 </script></body></html>

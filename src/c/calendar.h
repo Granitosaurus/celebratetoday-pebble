@@ -36,7 +36,7 @@ void day_free(Day *day);
 
 // Window storage. The phone sends blobs in chunks: slot 0 is the CalendarList, slot i the
 // window of custom calendar i.
-void window_store_chunk(int slot, int offset, const uint8_t *data, int len);
+void window_store_chunk(int slot, int offset, int total, const uint8_t *data, int len);
 void window_cache_drop(void);
 void calendar_list_load(CalendarList *list);
 bool window_has(int slot);

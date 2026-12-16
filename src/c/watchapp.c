@@ -21,7 +21,11 @@ static char s_date_buf[32], s_counter_buf[40], s_row_buf[MAX_CUSTOM + 1][32];
 
 static void render(void) {
   if (!s_day_window || !window_stack_contains_window(s_day_window)) return;
-  time_t t = time(NULL) + s_offset * (time_t)86400;
+  time_t now = time(NULL);
+  struct tm shown = *localtime(&now);
+  shown.tm_mday += s_offset;  // calendar days, so a daylight saving change cannot skip or repeat one
+  shown.tm_isdst = -1;
+  time_t t = mktime(&shown);
   struct tm *tm = localtime(&t);
   strftime(s_date_buf, sizeof(s_date_buf), "%B %e", tm);
   text_layer_set_text(s_date_layer, s_date_buf);
@@ -156,9 +160,10 @@ static void menu_unload(Window *window) { menu_layer_destroy(s_menu); }
 static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *slot = dict_find(iter, MESSAGE_KEY_SLOT);
   Tuple *off = dict_find(iter, MESSAGE_KEY_OFFSET);
+  Tuple *total = dict_find(iter, MESSAGE_KEY_TOTAL);
   Tuple *data = dict_find(iter, MESSAGE_KEY_DATA);
-  if (!slot || !off || !data) return;
-  window_store_chunk(slot->value->int32, off->value->int32, data->value->data, data->length);
+  if (!slot || !off || !total || !data) return;
+  window_store_chunk(slot->value->int32, off->value->int32, total->value->int32, data->value->data, data->length);
   calendar_list_load(&s_list);
   if (s_menu_window && s_menu) menu_layer_reload_data(s_menu);
   render();
