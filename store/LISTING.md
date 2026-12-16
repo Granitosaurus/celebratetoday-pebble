@@ -18,7 +18,7 @@ days, awareness days, quirky observances and more, each with an emoji.
 - Pick more calendars in the app settings, from the public directory at celebratetoday.app. Link your account to use your own private calendars.
 - Your phone keeps a two-week window of each extra calendar on the watch, so they work offline too.
 
-Emoji need firmware 4.33 or newer (Pebble Time 2, Round 2, Pebble 2 Duo). Older firmware shows names only.
+Made for the new Pebble Time 2 and Pebble Round 2.
 
 Free and open source (AGPL). Event data comes from celebratetoday.app calendars.
 

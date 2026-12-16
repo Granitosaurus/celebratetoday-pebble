@@ -1,7 +1,7 @@
 {
   "name": "celebratetoday-pebble",
   "author": "Granitosaurus",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "keywords": [
     "pebble-app"
   ],
@@ -13,11 +13,7 @@
     "sdkVersion": "3",
     "enableMultiJS": true,
     "targetPlatforms": [
-      "basalt",
-      "chalk",
-      "diorite",
       "emery",
-      "flint",
       "gabbro"
     ],
     "watchapp": {
