@@ -1,0 +1,4 @@
+build/
+.lock-waf_linux_build
+.direnv/
+result

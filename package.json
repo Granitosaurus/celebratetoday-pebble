@@ -1,0 +1,58 @@
+{
+  "name": "celebratetoday-pebble",
+  "author": "Granitosaurus",
+  "version": "2.0.0",
+  "keywords": [
+    "pebble-app"
+  ],
+  "private": true,
+  "dependencies": {},
+  "pebble": {
+    "displayName": "Celebrate Today",
+    "uuid": "5deab4d6-a9da-431c-9c56-8e631ffdc694",
+    "sdkVersion": "3",
+    "enableMultiJS": true,
+    "targetPlatforms": [
+      "basalt",
+      "chalk",
+      "diorite",
+      "emery",
+      "flint",
+      "gabbro"
+    ],
+    "watchapp": {
+      "watchface": false
+    },
+    "messageKeys": [
+      "SLOT",
+      "OFFSET",
+      "TOTAL",
+      "DATA"
+    ],
+    "resources": {
+      "media": [
+        {
+          "type": "raw",
+          "name": "OFFICIAL",
+          "file": "official.bin"
+        }
+      ]
+    },
+    "capabilities": [
+      "configurable"
+    ],
+    "usesPermissions": [
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "celebratetoday.app"
+          ]
+        },
+        "reason": "To keep your chosen calendars up to date",
+        "required": true
+      }
+    ]
+  },
+  "description": "Celebrate Today: the day's events from celebratetoday.app on your Pebble"
+}
