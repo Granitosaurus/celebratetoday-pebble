@@ -4,6 +4,13 @@ The [celebratetoday.app](https://celebratetoday.app) watchapp for Pebble: today'
 each with its key emoji, and the next days a button press away. Sister repo of
 [Granitosaurus/celebratetoday](https://github.com/Granitosaurus/celebratetoday), the website.
 
+<p align="center">
+  <img src="screenshots/emery-day.png" width="200" alt="Day view on Pebble Time 2">
+  <img src="screenshots/emery-event.png" width="200" alt="Next event of the day">
+  <img src="screenshots/emery-description.png" width="200" alt="Event description (hold Select)">
+  <img src="screenshots/gabbro-day.png" width="200" alt="Day view on Pebble Round 2">
+</p>
+
 - **Official calendar, offline.** It is packed into the app (`resources/official.bin`), so the
   whole year works with no phone connected.
 - **More calendars.** Pick up to five listed or link-only calendars in the app's settings
