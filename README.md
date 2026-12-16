@@ -38,8 +38,10 @@ Calendars come from the website's export, `GET /api/calendars/<id>/export.json?f
 (JSON, ETag). Two binary forms, both defined in `tools/pack.py` and read by `src/c/calendar.c`:
 
 - **Bundled Official**: `tools/pack.py` turns the export into `resources/official.bin` (about
-  340 KB with full descriptions; the watch allows 1 MB of resources, but the Pebble app store
-  only 256 KB: for a store build pack with `--desc 60`, which gives 222 KB). Regenerate it when the Official calendar changes:
+  340 KB with full descriptions). The documented resource cap is 256 KB for basalt/chalk (128 KB
+  aplite); no cap is documented for diorite/emery/gabbro/flint, the store only documents a 4.4 MB
+  limit on the whole `.pbw`, and the firmware accepted the 340 KB build on a Pebble Time 2. If a
+  store submission rejects it, pack with `--desc 60` (222 KB). Regenerate it when the Official calendar changes:
 
   ```sh
   python3 tools/pack.py 'https://celebratetoday.app/api/calendars/1/export.json?full=1' resources/official.bin
