@@ -32,6 +32,12 @@
     "resources": {
       "media": [
         {
+          "type": "bitmap",
+          "name": "MENU_ICON",
+          "file": "images/menu_icon.png",
+          "menuIcon": true
+        },
+        {
           "type": "raw",
           "name": "OFFICIAL",
           "file": "official.bin"
@@ -52,5 +58,11 @@
     ],
     "configPage": "config.html"
   },
-  "description": "Celebrate Today: the day's events from celebratetoday.app on your Pebble"
+  "description": "Today's events, holidays and observances from celebratetoday.app, on your wrist. Works offline, with calendars you pick.",
+  "homepage": "https://celebratetoday.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Granitosaurus/celebratetoday-pebble"
+  },
+  "license": "AGPL-3.0-or-later"
 }
