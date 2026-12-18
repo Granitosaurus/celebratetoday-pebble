@@ -1,9 +1,13 @@
 // Phone side: keeps the calendars chosen in settings fresh and leaves a window of days on
 // the watch (persistent storage is only 4 KB, so it is a couple of weeks per calendar).
+// "My today" (id 0) is one of those choices: the linked account's subscriptions, merged.
 // Plain ES5: the phone's JS engine is old.
 
 var SITE = 'https://celebratetoday.app';
 var MAX_AGE = 24 * 3600 * 1000;      // re-check a calendar at most daily
+var MY_TODAY = 0;                    // calendar id that stands for "My today" (no real calendar has id 0)
+var MY_AGE = 3600 * 1000;            // subscriptions change: re-check My today hourly
+var MY_DAYS = 15;                    // yesterday and the two weeks after it
 var CHUNK = 240;                     // must match CHUNK in calendar.c
 var STORAGE = 3800;                  // bytes of watch persist we may fill
 var MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -56,6 +60,92 @@ function fetchCalendar(id, done) {
   }
   xhr.onerror = xhr.ontimeout = function () { done(entry); };
   xhr.send();
+}
+
+// "My today": every calendar the linked account subscribes to on celebratetoday.app/mytoday,
+// merged by the site, one day per /mytoday.json request. Calls done(entry, label): entry is
+// shaped like fetchCalendar's (payload.days keyed MM-DD, payload.span days from yesterday),
+// label replaces the menu name when something needs the user.
+function isoDay(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+
+function fetchMyToday(done) {
+  var token = load('token', '');
+  if (!token) return done(null, 'My today: link phone');
+  var cache = load('mytoday', {});
+  var day = new Date();
+  day.setDate(day.getDate() - 1);
+  var dates = [];
+  for (var i = 0; i < MY_DAYS; i++) {
+    dates.push(isoDay(day));
+    day.setDate(day.getDate() + 1);
+  }
+  var got = {};
+  var pending = dates.length;
+  var unlinked = false;
+  function finish() {
+    if (unlinked) {
+      save('token', '');
+      try { localStorage.removeItem('mytoday'); } catch (e) {}
+      return done(null, 'My today: link phone');
+    }
+    save('mytoday', got);  // only the window's days: older ones drop out
+    var days = {};
+    var span = 0;
+    var fetched = Date.now();
+    var subscribed = 0;
+    for (var k = 0; k < dates.length && got[dates[k]]; k++, span++) {
+      var g = got[dates[k]];
+      days[dates[k].slice(5)] = g.events;
+      if (g.fetched < fetched) fetched = g.fetched;
+      if (g.calendars > subscribed) subscribed = g.calendars;
+    }
+    if (!span) return done(null);  // offline with nothing cached
+    var entry = { fetched: fetched, payload: { name: 'My today', days: days, span: span } };
+    done(entry, subscribed ? '' : 'My today: no calendars');
+  }
+  dates.forEach(function (iso) {
+    var old = cache[iso];
+    if (old && Date.now() - old.fetched < MY_AGE) {
+      got[iso] = old;
+      if (--pending === 0) finish();
+      return;
+    }
+    var called = false;
+    function end(value) {
+      if (called) return;
+      called = true;
+      if (value) got[iso] = value;
+      if (--pending === 0) finish();
+    }
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', SITE + '/mytoday.json?date=' + iso);
+    xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    if (old && old.etag) xhr.setRequestHeader('If-None-Match', old.etag);
+    xhr.timeout = 15000;
+    xhr.onload = function () {
+      try {
+        if (xhr.status === 304 && old) {
+          old.fetched = Date.now();
+          return end(old);
+        }
+        if (xhr.status === 401) {  // unlinked on the website
+          unlinked = true;
+          return end(null);
+        }
+        if (xhr.status === 200) {
+          var p = JSON.parse(xhr.responseText);
+          var events = (p.events || []).slice(0, 24).map(function (e) {
+            // the site already kept only this year's floating events, so no `y` here
+            return { n: e.name || '', e: e.emoji || '', s: e.scope || '', d: clip(e.description || '', 120) };
+          });
+          return end({ etag: xhr.getResponseHeader('ETag'), fetched: Date.now(), calendars: (p.calendars || []).length, events: events });
+        }
+      } catch (e) {}
+      end(old);  // an error (server down): keep what we have
+    };
+    xhr.onerror = xhr.ontimeout = function () { end(old); };
+    xhr.send();
+  });
 }
 
 // -------------------------------------------------------------------------- packing
@@ -121,7 +211,8 @@ function windowBlob(payload, budget) {
   var size = 4 + 2;
   var cap = budget - size - 2 - 4;
   var prev = null;
-  for (var n = 0; n < 30; n++) {
+  var span = payload.span || 30;  // My today only holds the days it fetched
+  for (var n = 0; n < span; n++) {
     var m = day.getMonth() + 1, d = day.getDate();
     if (prev && prev.m === 2 && prev.d === 28 && m === 3 && d === 1) {
       blocks.push([0]);  // Feb 29 does not exist this year
@@ -129,7 +220,18 @@ function windowBlob(payload, budget) {
     }
     var key = pad2(m) + '-' + pad2(d);
     // Descriptions are long: only today's and tomorrow's fit in 4 KB next to two weeks of names.
-    var b = block((payload.days || {})[key] || [], day.getFullYear(), n === 1 || n === 2, n === 0 ? cap : 0);
+    // A busy day (My today merges many calendars) must not crowd out the rest: yesterday gets
+    // at most half the room and today whatever is left, so today is always there. Today and
+    // tomorrow keep their descriptions only when all their events still fit with them and
+    // leave some room (a tenth after today, half after tomorrow) for the days after them.
+    var events = (payload.days || {})[key] || [];
+    var room = budget - size - 2;
+    var max = n === 0 ? Math.floor(cap / 2) : n === 1 ? room : 0;
+    var b = block(events, day.getFullYear(), false, max);
+    if (n === 1 || n === 2) {
+      var withDesc = block(events, day.getFullYear(), true, max);
+      if (withDesc[0] === b[0] && withDesc.length <= room * (n === 1 ? 0.9 : 0.5)) b = withDesc;
+    }
     if (size + 2 + b.length > budget && n >= 1) break;
     blocks.push(b);
     size += 2 + b.length;
@@ -195,11 +297,12 @@ function sync() {
   var budget = Math.floor(STORAGE / Math.max(chosen.length, 1)) - 6;
   var pending = chosen.length;
   var results = [];
+  var labels = [];
   function finish() {
     if (mine !== generation) return;  // superseded by a newer sync
     var list = chosen.map(function (c, k) {
       var r = results[k];
-      return { id: c.id, name: (r && r.payload && r.payload.name) || c.name, synced: r ? Math.floor(r.fetched / 1000) : 0 };
+      return { id: c.id, name: labels[k] || (r && r.payload && r.payload.name) || c.name, synced: r ? Math.floor(r.fetched / 1000) : 0 };
     });
     // windows first, the list (with its "synced" dates) last, and every unused slot emptied
     for (var k = 0; k < 5; k++) {
@@ -215,10 +318,11 @@ function sync() {
   if (!pending) return finish();
   chosen.forEach(function (c, i) {
     var called = false;
-    fetchCalendar(c.id, function (entry) {
+    (c.id === MY_TODAY ? fetchMyToday : fetchCalendar.bind(null, c.id))(function (entry, label) {
       if (called) return;
       called = true;
       results[i] = entry;
+      labels[i] = label || '';
       if (--pending === 0) finish();
     });
   });
@@ -238,6 +342,10 @@ Pebble.addEventListener('configmessage', function (e) {
     load('cals', []).forEach(function (c) {
       if (!keep[c.id]) { try { localStorage.removeItem('cal:' + c.id); } catch (err) {} }
     });
+    // My today is per account: drop its days when it is unticked or the phone is (re)linked
+    if (!keep[MY_TODAY] || (m.token || '') !== load('token', '')) {
+      try { localStorage.removeItem('mytoday'); } catch (err) {}
+    }
     save('cals', next);
     save('token', m.token || '');
     sync();

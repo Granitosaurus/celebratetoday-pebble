@@ -16,6 +16,9 @@ each with its key emoji, and the next days a button press away. Sister repo of
 - **More calendars.** Pick up to five listed or link-only calendars in the app's settings
   (it opens `celebratetoday.app/pebble/config`). Each time the app starts with the phone
   connected, the phone refreshes them and leaves the next couple of weeks on the watch.
+- **My today.** Link your account in the settings and tick My today: one list of everything
+  in the calendars you subscribe to on [celebratetoday.app/mytoday](https://celebratetoday.app/mytoday),
+  private ones included. It counts as one of the five and comes first in the menu.
 - **Buttons.** Up / Down: previous / next day. Select: next event of the day. Hold Select: its description.
 - **Emoji** need firmware 4.33 or newer; older firmware shows the names only.
 
@@ -48,7 +51,14 @@ Calendars come from the website's export, `GET /api/calendars/<id>/export.json?f
   same block format for the days around today, per chosen calendar, and sends it in 240 byte
   chunks. A calendar the phone could not fetch shows "Needs your phone".
 
-Private calendars cannot be used: a watch has no login.
+- **My today**: the phone asks `GET /mytoday.json?date=YYYY-MM-DD` with the linked token
+  (`Authorization: Bearer`) for yesterday and the two weeks after it, keeps the answers for an
+  hour (ETag), and packs them into the same window format. The site has already merged the
+  subscriptions and kept only this year's floating days. Not linked, or unlinked on the site,
+  shows "My today: link phone"; no subscriptions shows "My today: no calendars".
+
+Private calendars need a linked account (Link my account in the settings); the watch itself
+has no login.
 
 ## Release
 
