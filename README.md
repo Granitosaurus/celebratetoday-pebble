@@ -19,6 +19,14 @@ each with its key emoji, and the next days a button press away. Sister repo of
 - **My today.** Link your account in the settings and tick My today: one list of everything
   in the calendars you subscribe to on [celebratetoday.app/mytoday](https://celebratetoday.app/mytoday),
   private ones included. It counts as one of the five and comes first in the menu.
+- **Language.** Day names and descriptions come translated where celebratetoday.app has
+  them, otherwise in English. By default the phone sends the watch's language
+  (`Accept-Language`), which the site ranks below the language saved on a linked account;
+  a language picked in the settings goes in the URL (`lang=`) and wins. Changing either
+  refetches the calendars. The packed-in Official calendar stays English.
+  The watch's system font draws Latin with every accent the Latin-script languages use
+  (Lithuanian, Latvian, Polish, Czech, Hungarian, Croatian...); Bulgarian (Cyrillic), Greek,
+  Japanese, Chinese, Korean and Thai need a matching language pack on the watch, or show boxes.
 - **Buttons.** Up / Down: previous / next day. Select: next event of the day. Hold Select: its description.
 - **Emoji** need firmware 4.33 or newer; older firmware shows the names only.
 
