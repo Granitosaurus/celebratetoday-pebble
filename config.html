@@ -13,6 +13,7 @@
   li .emoji { font-size: 1.5rem; }
   li .name { flex: 1; } li small { display: block; color: GrayText; }
   input[type=checkbox] { width: 1.2rem; height: 1.2rem; }
+  select { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
   input[type=search] { width: 100%; box-sizing: border-box; padding: 9px; font-size: 1rem; margin-bottom: 8px; }
   button { font-size: 1rem; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--accent); background: transparent; color: inherit; margin: 4px 6px 4px 0; }
   button.primary { background: var(--accent); color: #fff; }
@@ -34,17 +35,52 @@
   <ul id="directory"><li><p>Loading…</p></li></ul>
 </section>
 
+<section>
+  <h2>Language</h2>
+  <select id="lang">
+    <option value="">Automatic</option>
+  </select>
+  <p class="hint" id="lang-hint">Day names and descriptions come in this language where celebratetoday.app has them translated, otherwise in English. Automatic uses the language saved on your linked account, else the watch's.</p>
+</section>
+
 <div id="status"><button id="save" class="primary">Save to watch</button><span id="msg" class="hint"></span></div>
 
 <script>
 const SITE = "https://celebratetoday.app";
 const MAX = 5;
 const $ = (id) => document.getElementById(id);
-const state = { chosen: new Map(), token: "", acct: "", mine: [], directory: [], open: new Set() };
+const state = { chosen: new Map(), token: "", acct: "", mine: [], directory: [], open: new Set(), lang: "" };
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const say = (text, err) => { $("msg").textContent = text; $("msg").className = "hint" + (err ? " err" : ""); };
 const toPkjs = (message) => Pebble.sendMessage("pkjs", message);
+
+// celebratetoday.app's content languages (config.LANGUAGES on the site). The watch's system
+// font draws Latin (accents included) only; the others need a matching language pack.
+const LANGUAGES = [
+  ["en", "English"], ["lt", "Lietuvių"], ["lv", "Latviešu"], ["et", "Eesti"], ["pl", "Polski"],
+  ["cs", "Čeština"], ["sk", "Slovenčina"], ["hu", "Magyar"], ["hr", "Hrvatski"],
+  ["bg", "Български", true], ["el", "Ελληνικά", true], ["sv", "Svenska"], ["fi", "Suomi"],
+  ["es", "Español"], ["pt", "Português"], ["de", "Deutsch"], ["fr", "Français"],
+  ["it", "Italiano"], ["ja", "日本語", true], ["zh-Hans", "简体中文", true], ["ko", "한국어", true],
+  ["id", "Bahasa Indonesia"], ["th", "ไทย", true],
+];
+const NEEDS_PACK = new Set(LANGUAGES.filter((l) => l[2]).map((l) => l[0]));
+const PACK_HINT = " The watch needs a language pack for this script, or it shows boxes in place of letters.";
+function renderLanguage(watchLang) {
+  const select = $("lang");
+  select.options[0].textContent = "Automatic" + (watchLang ? ` (watch: ${watchLang})` : "");
+  for (const [code, name, pack] of LANGUAGES) {
+    const o = document.createElement("option");
+    o.value = code; o.lang = code; o.textContent = name + (pack ? " (language pack)" : "");
+    select.appendChild(o);
+  }
+  select.value = state.lang;
+  const base = $("lang-hint").textContent;
+  const hint = () => { $("lang-hint").textContent = base + (NEEDS_PACK.has(select.value) ? PACK_HINT : ""); };
+  select.onchange = () => { state.lang = select.value; hint(); say(""); };
+  hint();
+}
 
 function row(c, extra) {
   const checked = state.chosen.has(c.id) ? "checked" : "";
@@ -118,7 +154,7 @@ async function save(quiet) {
   const cals = [...state.chosen].map(([id, name]) => ({ id, name }))
     .sort((a, b) => (b.id === MY_TODAY) - (a.id === MY_TODAY));
   try {
-    await toPkjs({ type: "save", cals, token: state.token });
+    await toPkjs({ type: "save", cals, token: state.token, lang: state.lang });
     if (!quiet) say("Saved. Open the app on the watch: it syncs when it starts.");
   } catch (err) { say("Could not reach the Pebble app: " + err, true); }
 }
@@ -197,12 +233,16 @@ async function unlink() {
 
 (async function start() {
   $("max").textContent = MAX;
+  let watchLang = "";
   try {
     const saved = await toPkjs({ type: "get" });
     for (const c of saved.cals || []) state.chosen.set(c.id, c.name);
     state.token = saved.token || "";
+    state.lang = saved.lang || "";
+    watchLang = saved.watchLang || "";
     if (!state.token) state.chosen.delete(MY_TODAY);  // unlinked meanwhile: it cannot fetch
   } catch (err) { say("Could not read the saved settings: " + err, true); }
+  renderLanguage(watchLang);
   render();
   await loadDirectory();
   await loadMine();
