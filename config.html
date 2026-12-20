@@ -21,7 +21,7 @@
   .err { color: #c92a2a; }
 </style></head><body>
 <h1>Celebrate Today</h1>
-<p>The Official calendar is always on the watch and works without your phone. Add up to <span id="max">5</span> more; the phone keeps them up to date and leaves the next days on the watch.</p>
+<p>The Official calendar is always on the watch and works without your phone. Add up to <span id="max">5</span> more (My today counts as one); the phone keeps them up to date and leaves the next days on the watch.</p>
 
 <section id="account">
   <h2>Your calendars</h2>
@@ -58,17 +58,26 @@ function renderDirectory() {
     || "<li><p>No public calendars match.</p></li>";
 }
 
+// "My today" is calendar id 0 to the phone: every calendar the account subscribes to, merged.
+const MY_TODAY = 0;
+function myTodayRow() {
+  const checked = state.chosen.has(MY_TODAY) ? "checked" : "";
+  return `<ul><li><label><input type="checkbox" data-id="${MY_TODAY}" data-name="My today" ${checked}>
+    <span class="emoji">⭐</span>
+    <span class="name">My today<small>Every calendar you subscribe to, in one list. Pick them at ${SITE.replace("https://", "")}/mytoday.</small></span></label></li></ul>`;
+}
+
 function renderAccount() {
   const body = $("account-body");
   if (state.token && state.mine.length) {
     body.innerHTML = `<p>Linked to <b>@${esc(state.acct)}</b> (including private calendars).
-      <button id="unlink">Unlink this phone</button></p><ul>${state.mine.map((c) => row(c, c.visibility === "private" ? " · private" : "")).join("")}</ul>`;
+      <button id="unlink">Unlink this phone</button></p>${myTodayRow()}<ul>${state.mine.map((c) => row(c, c.visibility === "private" ? " · private" : "")).join("")}</ul>`;
     $("unlink").onclick = unlink;
   } else if (state.token) {
-    body.innerHTML = `<p>Linked to <b>@${esc(state.acct || "your account")}</b>, but there are no calendars yet. Make one on celebratetoday.app. <button id="unlink">Unlink</button></p>`;
+    body.innerHTML = `<p>Linked to <b>@${esc(state.acct || "your account")}</b>. You have no calendars of your own yet; make one on celebratetoday.app. <button id="unlink">Unlink</button></p>${myTodayRow()}`;
     $("unlink").onclick = unlink;
   } else {
-    body.innerHTML = `<p>Link your account to use your own calendars, private ones too.</p><button id="link">Link my account</button><div id="linking"></div>`;
+    body.innerHTML = `<p>Link your account to use your own calendars, private ones too, and <b>My today</b>: every calendar you subscribe to, in one list.</p><button id="link">Link my account</button><div id="linking"></div>`;
     $("link").onclick = link;
   }
 }
@@ -105,7 +114,9 @@ async function loadDirectory() {
 }
 
 async function save(quiet) {
-  const cals = [...state.chosen].map(([id, name]) => ({ id, name }));
+  // My today goes first, so it is the first row on the watch
+  const cals = [...state.chosen].map(([id, name]) => ({ id, name }))
+    .sort((a, b) => (b.id === MY_TODAY) - (a.id === MY_TODAY));
   try {
     await toPkjs({ type: "save", cals, token: state.token });
     if (!quiet) say("Saved. Open the app on the watch: it syncs when it starts.");
@@ -190,6 +201,7 @@ async function unlink() {
     const saved = await toPkjs({ type: "get" });
     for (const c of saved.cals || []) state.chosen.set(c.id, c.name);
     state.token = saved.token || "";
+    if (!state.token) state.chosen.delete(MY_TODAY);  // unlinked meanwhile: it cannot fetch
   } catch (err) { say("Could not read the saved settings: " + err, true); }
   render();
   await loadDirectory();
