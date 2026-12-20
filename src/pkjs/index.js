@@ -12,6 +12,43 @@ var CHUNK = 240;                     // must match CHUNK in calendar.c
 var STORAGE = 3800;                  // bytes of watch persist we may fill
 var MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
+// ------------------------------------------------------------------------- language
+// The site translates day names and descriptions (falling back to English). By default the
+// phone sends the watch's language as Accept-Language, which the site ranks below the
+// language saved on a linked account; a language picked in settings goes in the URL as
+// `lang` and wins over both.
+
+// The watch's language as a BCP 47 tag ("en_US" -> "en-US"), or '' when unknown.
+function watchLanguage() {
+  try {
+    var info = Pebble.getActiveWatchInfo && Pebble.getActiveWatchInfo();
+    var tag = (info && info.language) || '';
+    return /^[A-Za-z]{2,3}([_-][A-Za-z0-9]{1,8})*$/.test(tag) ? tag.replace(/_/g, '-') : '';
+  } catch (e) { return ''; }
+}
+
+// Adds the language to a request: `url` gets `lang=` for a picked language, otherwise the
+// open xhr gets the watch's language as Accept-Language. Returns the url to open.
+function langUrl(url) {
+  var picked = load('lang', '');
+  return picked ? url + (url.indexOf('?') < 0 ? '?' : '&') + 'lang=' + encodeURIComponent(picked) : url;
+}
+function langHeader(xhr) {
+  var watch = watchLanguage();
+  if (!load('lang', '') && watch) xhr.setRequestHeader('Accept-Language', watch);
+}
+
+// Cached days are in the language they were fetched in: drop them when that changes.
+function checkLanguage() {
+  var key = load('lang', '') || 'auto:' + watchLanguage();
+  if (load('langKey', null) === key) return;
+  load('cals', []).forEach(function (c) {
+    try { localStorage.removeItem('cal:' + c.id); } catch (e) {}
+  });
+  try { localStorage.removeItem('mytoday'); } catch (e) {}
+  save('langKey', key);
+}
+
 function load(key, fallback) {
   try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
 }
@@ -26,7 +63,8 @@ function fetchCalendar(id, done) {
   var entry = load('cal:' + id, null);
   if (entry && Date.now() - entry.fetched < MAX_AGE) return done(entry);
   var xhr = new XMLHttpRequest();
-  xhr.open('GET', SITE + '/api/calendars/' + id + '/export.json?full=1');
+  xhr.open('GET', langUrl(SITE + '/api/calendars/' + id + '/export.json?full=1'));
+  langHeader(xhr);
   if (entry && entry.etag) xhr.setRequestHeader('If-None-Match', entry.etag);
   var token = load('token', '');
   if (token) xhr.setRequestHeader('Authorization', 'Bearer ' + token);
@@ -118,7 +156,8 @@ function fetchMyToday(done) {
       if (--pending === 0) finish();
     }
     var xhr = new XMLHttpRequest();
-    xhr.open('GET', SITE + '/mytoday.json?date=' + iso);
+    xhr.open('GET', langUrl(SITE + '/mytoday.json?date=' + iso));
+    langHeader(xhr);
     xhr.setRequestHeader('Authorization', 'Bearer ' + token);
     if (old && old.etag) xhr.setRequestHeader('If-None-Match', old.etag);
     xhr.timeout = 15000;
@@ -292,6 +331,7 @@ function pump(retries) {
 
 function sync() {
   var mine = ++generation;
+  checkLanguage();
   queue = [];
   var chosen = load('cals', []).slice(0, 5);
   var budget = Math.floor(STORAGE / Math.max(chosen.length, 1)) - 6;
@@ -348,7 +388,8 @@ Pebble.addEventListener('configmessage', function (e) {
     }
     save('cals', next);
     save('token', m.token || '');
+    save('lang', typeof m.lang === 'string' && /^[A-Za-z-]{0,12}$/.test(m.lang) ? m.lang : '');
     sync();
   }
-  e.respond({ cals: load('cals', []), token: load('token', ''), ok: true });
+  e.respond({ cals: load('cals', []), token: load('token', ''), lang: load('lang', ''), watchLang: watchLanguage(), ok: true });
 });
