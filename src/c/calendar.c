@@ -4,8 +4,12 @@
 #define DAYS 366
 #define CHUNK 240
 #define MAX_CHUNKS 16
-#define SLOT_KEY(slot, chunk) (100 + (slot) * MAX_CHUNKS + (chunk))
-#define META_KEY(slot) (300 + (slot))  // total bytes the phone announced for the slot
+#define LIVE_MAX 8192  // bytes of live days the phone may send (RAM only)
+#define BLOB_KEY(slot, chunk) (1000 + (slot) * 32 + (chunk))
+#define META_KEY(slot) (1100 + (slot))  // total bytes the phone announced for the slot
+
+const char *const BUNDLED_NAMES[BUNDLED] = {"International Days", "Astronomy", "Emoji of the Day"};
+static const uint32_t BUNDLED_RES[BUNDLED] = {RESOURCE_ID_INTERNATIONAL, RESOURCE_ID_ASTRONOMY, RESOURCE_ID_EMOJI};
 
 static const uint8_t MONTH_DAYS[12] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
@@ -16,18 +20,30 @@ static int day_of_year(int month, int mday) {
 }
 
 void day_free(Day *day) {
-  free(day->buf);
-  day->buf = NULL;
+  for (int i = 0; i < day->nbufs; i++) free(day->bufs[i]);
+  day->nbufs = 0;
   day->count = 0;
 }
 
-// One block: u8 count, then u16 year + 4 NUL-terminated strings per event.
-static void parse(Day *day, uint8_t *buf, size_t size, int year) {
-  day->count = 0;
+static bool keep(Day *day, uint8_t *buf) {
+  if (day->nbufs >= MAX_BUFS) {
+    free(buf);
+    return false;
+  }
+  day->bufs[day->nbufs++] = buf;
+  return true;
+}
+
+// One block: u8 count, then per event [u8 calendar, if tagged] u16 year + 4 NUL-terminated
+// strings. Bundled blocks are untagged (source is the bundled calendar); the phone's blocks
+// are tagged with the chosen calendar's index, and `want` keeps one of them (or SRC_ALL).
+static void parse(Day *day, uint8_t *buf, size_t size, int year, int source, bool tagged, int want) {
   if (size < 1) return;
   uint8_t n = buf[0];
   size_t p = 1;
-  for (uint8_t i = 0; i < n && p + 2 < size; i++) {
+  for (uint8_t i = 0; i < n && p + 2 + tagged < size; i++) {
+    int src = source;
+    if (tagged) src = SRC_CUSTOM(buf[p++] + 1);
     uint16_t y = buf[p] | (buf[p + 1] << 8);
     p += 2;
     const char *s[4];
@@ -38,14 +54,15 @@ static void parse(Day *day, uint8_t *buf, size_t size, int year) {
     }
     if (p > size) break;
     if (y && y != year) continue;
+    if (want != SRC_ALL && src != want) continue;
     if (day->count < DAY_MAX_EVENTS) {
-      day->events[day->count++] = (Event){.name = s[0], .emoji = s[1], .scope = s[2], .desc = s[3]};
+      day->events[day->count++] = (Event){.name = s[0], .emoji = s[1], .scope = s[2], .desc = s[3], .source = src};
     }
   }
 }
 
-static bool load_bundled(Day *day, int month, int mday, int year) {
-  ResHandle h = resource_get_handle(RESOURCE_ID_OFFICIAL);
+static bool load_bundled(Day *day, int b, int month, int mday, int year) {
+  ResHandle h = resource_get_handle(BUNDLED_RES[b]);
   uint32_t off[2];
   if (resource_load_byte_range(h, HEADER + 4 * day_of_year(month, mday), (uint8_t *)off, 8) != 8) return false;
   uint32_t size = off[1] - off[0];
@@ -57,92 +74,142 @@ static bool load_bundled(Day *day, int month, int mday, int year) {
     return false;
   }
   buf[size] = 0;
-  day->buf = buf;
-  parse(day, buf, size, year);
+  if (keep(day, buf)) parse(day, buf, size, year, SRC_BUNDLED(b), false, SRC_ALL);
   return true;
 }
 
-// ---------------------------------------------------------------- persisted windows
+bool calendar_add(Day *day, int source, int month, int mday, int year) {
+  return SRC_IS_BUNDLED(source) && load_bundled(day, source - 1, month, mday, year);
+}
 
-static uint8_t *s_win;     // cached blob of s_win_slot
-static int s_win_slot = -1;
-static int s_win_len;
+// ---------------------------------------------------------------- blobs from the phone
+
+// Persisted blobs (list, offline window) are split over keys: a value holds 256 bytes at
+// most, and the whole app gets 4 KB.
+static int blob_read(int slot, uint8_t *buf, int max) {
+  if (!persist_exists(META_KEY(slot))) return -1;
+  int total = persist_read_int(META_KEY(slot));
+  if (total < 0 || total > max) return -1;
+  int len = 0;
+  for (int c = 0; c < MAX_CHUNKS && len < total && persist_exists(BLOB_KEY(slot, c)); c++) {
+    len += persist_read_data(BLOB_KEY(slot, c), buf + len, total - len < CHUNK ? total - len : CHUNK);
+  }
+  // a transfer that stopped half way must not look like a window with quiet days
+  return len == total ? len : -1;
+}
+
+static uint8_t *s_win;  // the offline window, read once
+static int s_win_len = -1;
+
+static uint8_t *s_live;  // days the phone sent on request
+static int s_live_len, s_live_got;
 
 void window_cache_drop(void) {
   free(s_win);
   s_win = NULL;
-  s_win_slot = -1;
+  s_win_len = -1;
 }
 
-bool window_has(int slot) { return persist_exists(SLOT_KEY(slot, 0)); }
-
-static bool window_open(int slot) {
-  if (s_win_slot == slot && s_win) return true;
-  window_cache_drop();
-  if (!window_has(slot) || !persist_exists(META_KEY(slot))) return false;
+static bool window_open(void) {
+  if (s_win) return true;
   uint8_t *buf = malloc(CHUNK * MAX_CHUNKS);
   if (!buf) return false;
-  int len = 0;
-  for (int c = 0; c < MAX_CHUNKS && persist_exists(SLOT_KEY(slot, c)); c++) {
-    len += persist_read_data(SLOT_KEY(slot, c), buf + len, CHUNK);
-  }
-  // a transfer that stopped half way must not look like a window with quiet days
-  if (len != persist_read_int(META_KEY(slot))) {
+  int len = blob_read(SLOT_WINDOW, buf, CHUNK * MAX_CHUNKS);
+  if (len < HEADER) {
     free(buf);
     return false;
   }
   s_win = buf;
-  s_win_slot = slot;
   s_win_len = len;
   return true;
 }
 
-void window_store_chunk(int slot, int offset, int total, const uint8_t *data, int len) {
-  if (slot < 0 || slot > MAX_CUSTOM || offset < 0 || offset % CHUNK != 0 || len < 0 || len > CHUNK) return;
-  if (offset == 0) {  // a new transfer replaces the old window
-    for (int c = 0; c < MAX_CHUNKS; c++) persist_delete(SLOT_KEY(slot, c));
+bool blob_store_chunk(int slot, int offset, int total, const uint8_t *data, int len) {
+  if (offset < 0 || offset % CHUNK != 0 || len < 0 || len > CHUNK || total < 0) return false;
+  if (slot == SLOT_LIVE) {
+    if (offset == 0) {  // a new answer replaces the old one
+      free(s_live);
+      s_live = total > 0 && total <= LIVE_MAX ? malloc(total) : NULL;
+      s_live_len = s_live ? total : 0;
+      s_live_got = 0;
+    }
+    if (!s_live || total != s_live_len || offset + len > total) return false;  // a chunk of an older answer
+    memcpy(s_live + offset, data, len);
+    s_live_got += len;
+    return s_live_got == s_live_len;
+  }
+  if (slot != SLOT_LIST && slot != SLOT_WINDOW) return false;
+  if (offset == 0) {  // a new transfer replaces the old blob
+    for (int c = 0; c < MAX_CHUNKS; c++) persist_delete(BLOB_KEY(slot, c));
     persist_delete(META_KEY(slot));
     if (total > 0 && total <= CHUNK * MAX_CHUNKS) persist_write_int(META_KEY(slot), total);
   }
   int c = offset / CHUNK;
-  if (total > 0 && c < MAX_CHUNKS && len > 0) persist_write_data(SLOT_KEY(slot, c), data, len);
-  if (s_win_slot == slot) window_cache_drop();
+  if (total > 0 && c < MAX_CHUNKS && len > 0) persist_write_data(BLOB_KEY(slot, c), data, len);
+  if (slot == SLOT_WINDOW) window_cache_drop();
+  return offset + len >= total;
 }
 
+// List blob: u8 n, u8 followed bundled calendars, then per calendar u32 synced + name\0.
 void calendar_list_load(CalendarList *list) {
   memset(list, 0, sizeof(*list));
-  uint8_t buf[1 + MAX_CUSTOM * (8 + NAME_LEN)];
-  if (!persist_exists(SLOT_KEY(0, 0))) return;
-  int len = persist_read_data(SLOT_KEY(0, 0), buf, sizeof(buf));
-  if (len < 1) return;
-  int n = buf[0] > MAX_CUSTOM ? MAX_CUSTOM : buf[0];
-  for (int i = 0; i < n && 1 + (i + 1) * (8 + NAME_LEN) <= len; i++) {
-    const uint8_t *e = buf + 1 + i * (8 + NAME_LEN);
-    memcpy(&list->cal[i].id, e, 4);
-    memcpy(&list->cal[i].synced, e + 4, 4);
-    memcpy(list->cal[i].name, e + 8, NAME_LEN);
-    list->cal[i].name[NAME_LEN - 1] = 0;
+  list->bundled = (1 << BUNDLED) - 1;
+  uint8_t buf[2 + MAX_CUSTOM * (4 + NAME_LEN)];
+  int len = blob_read(SLOT_LIST, buf, sizeof(buf));
+  if (len < 2) return;
+  list->bundled = buf[1];
+  int p = 2;
+  for (int i = 0; i < buf[0] && i < MAX_CUSTOM && p + 5 <= len; i++) {
+    memcpy(&list->cal[i].synced, buf + p, 4);
+    p += 4;
+    int k = 0;
+    while (p < len && buf[p]) {
+      if (k < NAME_LEN - 1) list->cal[i].name[k++] = buf[p];
+      p++;
+    }
+    p++;
     list->n = i + 1;
   }
 }
 
-// Window blob: u8 start month, u8 start day, u8 ndays, u8 0, u16 offset[ndays + 1], blocks.
-static bool load_window(Day *day, int slot, int month, int mday, int year) {
-  if (!window_open(slot) || s_win_len < HEADER) return false;
-  int sm = s_win[0], sd = s_win[1], ndays = s_win[2];
+// Window blob (offline window and live days alike): u8 start month, u8 start day, u8 ndays,
+// u8 start year - 2000, u16 offset[ndays + 1], blocks. Days follow the 366-day table: in a
+// year without Feb 29 an empty block stands in for it.
+static bool lookup(const uint8_t *w, int len, int month, int mday, int year, int *from, int *to) {
+  if (!w || len < HEADER) return false;
+  int sm = w[0], sd = w[1], ndays = w[2], sy = 2000 + w[3];
   if (sm < 1 || sm > 12 || sd < 1 || sd > MONTH_DAYS[sm - 1]) return false;
-  int idx = ((day_of_year(month, mday) - day_of_year(sm, sd)) % DAYS + DAYS) % DAYS;
-  if (idx >= ndays || s_win_len < HEADER + 2 * (ndays + 1)) return false;
-  const uint8_t *o = s_win + HEADER + 2 * idx;
-  int from = o[0] | (o[1] << 8), to = o[2] | (o[3] << 8);
-  if (from > to || to > s_win_len) return false;  // damaged: say "not on the watch", not "no events"
-  if (from == to) return true;                    // inside the window, no events
-  parse(day, s_win + from, to - from, year);
+  int idx = (year - sy) * DAYS + day_of_year(month, mday) - day_of_year(sm, sd);
+  if (idx < 0 || idx >= ndays || len < HEADER + 2 * (ndays + 1)) return false;
+  const uint8_t *o = w + HEADER + 2 * idx;
+  *from = o[0] | (o[1] << 8);
+  *to = o[2] | (o[3] << 8);
+  return *from <= *to && *to <= len;  // damaged: say "not on the watch", not "no events"
+}
+
+bool custom_add(Day *day, int source, int month, int mday, int year) {
+  int from, to;
+  const uint8_t *w;
+  if (window_open() && lookup(s_win, s_win_len, month, mday, year, &from, &to)) {
+    w = s_win;
+  } else if (s_live && s_live_got == s_live_len && lookup(s_live, s_live_len, month, mday, year, &from, &to)) {
+    w = s_live;
+  } else {
+    return false;
+  }
+  if (from == to) return true;  // known, no events
+  // a copy: the live days can be replaced while the day is shown
+  uint8_t *buf = malloc(to - from + 1);
+  if (!buf) return false;
+  memcpy(buf, w + from, to - from);
+  buf[to - from] = 0;
+  if (keep(day, buf)) parse(day, buf, to - from, year, SRC_ALL, true, source);
   return true;
 }
 
-bool calendar_load(Day *day, int source, int month, int mday, int year) {
-  day->buf = NULL;
-  day->count = 0;
-  return source == 0 ? load_bundled(day, month, mday, year) : load_window(day, source, month, mday, year);
+// v2.0 kept one window per calendar under keys 100..195 and 300..305: free that space.
+void storage_migrate(void) {
+  if (!persist_exists(300) && !persist_exists(100)) return;
+  for (int k = 100; k < 196; k++) persist_delete(k);
+  for (int k = 300; k < 306; k++) persist_delete(k);
 }

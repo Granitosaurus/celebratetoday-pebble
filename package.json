@@ -1,7 +1,7 @@
 {
   "name": "celebratetoday-pebble",
   "author": "Granitosaurus",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "keywords": [
     "pebble-app"
   ],
@@ -23,7 +23,8 @@
       "SLOT",
       "OFFSET",
       "TOTAL",
-      "DATA"
+      "DATA",
+      "REQUEST"
     ],
     "resources": {
       "media": [
@@ -35,8 +36,18 @@
         },
         {
           "type": "raw",
-          "name": "OFFICIAL",
-          "file": "official.bin"
+          "name": "INTERNATIONAL",
+          "file": "international.bin"
+        },
+        {
+          "type": "raw",
+          "name": "ASTRONOMY",
+          "file": "astronomy.bin"
+        },
+        {
+          "type": "raw",
+          "name": "EMOJI",
+          "file": "emoji.bin"
         }
       ]
     },

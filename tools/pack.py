@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pack a celebratetoday.app export (v2 JSON) into the watch's binary calendar.
 
-    python3 tools/pack.py https://celebratetoday.app/api/calendars/1/export.json?full=1 resources/official.bin
+    python3 tools/pack.py https://celebratetoday.app/api/calendars/1/export.json?full=1 resources/international.bin
     python3 tools/pack.py export.json out.bin
     python3 tools/pack.py <export> out.bin --desc 60     # clip descriptions (app-store size cap)
 

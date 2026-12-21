@@ -21,7 +21,16 @@
   .err { color: #c92a2a; }
 </style></head><body>
 <h1>Celebrate Today</h1>
-<p>The Official calendar is always on the watch and works without your phone. Add up to <span id="max">5</span> more; the phone keeps them up to date and leaves the next days on the watch.</p>
+<p>The watch opens on <b>All</b>: today from every calendar you follow. Press Back for one calendar at a time.</p>
+
+<section>
+  <h2>Built into the app</h2>
+  <p>On the watch already and work without your phone.</p>
+  <ul id="bundled"></ul>
+</section>
+
+<p>Follow up to <span id="max">20</span> more below. The next days of all of them are kept on the watch for offline use; further ahead, the watch asks your phone.
+  <span id="offline"></span></p>
 
 <section id="account">
   <h2>Your calendars</h2>
@@ -38,9 +47,16 @@
 
 <script>
 const SITE = "https://celebratetoday.app";
-const MAX = 5;
+const MAX = 20;
+// Packed into the app, in the watch's bit order (src/pkjs/index.js has the same ids).
+const BUNDLED = [
+  { id: 1, bit: 1, emoji: "🌍", name: "International Days", about: "UN and world days, the seasons, fun days" },
+  { id: 2, bit: 2, emoji: "🔭", name: "Astronomy", about: "Solstices, meteor showers, the history of the sky" },
+  { id: 7, bit: 4, emoji: "😀", name: "Emoji of the Day", about: "Every emoji the watch can draw, a few a day" },
+];
+const isBundled = (id) => BUNDLED.some((b) => b.id === id);
 const $ = (id) => document.getElementById(id);
-const state = { chosen: new Map(), token: "", acct: "", mine: [], directory: [], open: new Set() };
+const state = { bundled: 7, chosen: new Map(), token: "", acct: "", mine: [], directory: [], open: new Set() };
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const say = (text, err) => { $("msg").textContent = text; $("msg").className = "hint" + (err ? " err" : ""); };
@@ -53,8 +69,13 @@ function row(c, extra) {
     <span class="name">${esc(c.name)}<small>${c.events} events${c.by ? " · " + esc(c.by) : ""}${extra || ""}</small></span></label></li>`;
 }
 
+function renderBundled() {
+  $("bundled").innerHTML = BUNDLED.map((b) => `<li><label><input type="checkbox" data-bit="${b.bit}" ${state.bundled & b.bit ? "checked" : ""}>
+    <span class="emoji">${b.emoji}</span><span class="name">${esc(b.name)}<small>${esc(b.about)}</small></span></label></li>`).join("");
+}
+
 function renderDirectory() {
-  $("directory").innerHTML = state.directory.map((c) => row(c)).join("")
+  $("directory").innerHTML = state.directory.filter((c) => !isBundled(c.id)).map((c) => row(c)).join("")
     || "<li><p>No public calendars match.</p></li>";
 }
 
@@ -62,7 +83,7 @@ function renderAccount() {
   const body = $("account-body");
   if (state.token && state.mine.length) {
     body.innerHTML = `<p>Linked to <b>@${esc(state.acct)}</b> (including private calendars).
-      <button id="unlink">Unlink this phone</button></p><ul>${state.mine.map((c) => row(c, c.visibility === "private" ? " · private" : "")).join("")}</ul>`;
+      <button id="unlink">Unlink this phone</button></p><ul>${state.mine.filter((c) => !isBundled(c.id)).map((c) => row(c, c.visibility === "private" ? " · private" : "")).join("")}</ul>`;
     $("unlink").onclick = unlink;
   } else if (state.token) {
     body.innerHTML = `<p>Linked to <b>@${esc(state.acct || "your account")}</b>, but there are no calendars yet. Make one on celebratetoday.app. <button id="unlink">Unlink</button></p>`;
@@ -73,10 +94,15 @@ function renderAccount() {
   }
 }
 
-function render() { renderDirectory(); renderAccount(); }
+function render() { renderBundled(); renderDirectory(); renderAccount(); }
 
 document.addEventListener("change", (e) => {
   const box = e.target;
+  if (box.matches("input[type=checkbox][data-bit]")) {
+    state.bundled = box.checked ? state.bundled | Number(box.dataset.bit) : state.bundled & ~Number(box.dataset.bit);
+    say("");
+    return;
+  }
   if (!box.matches("input[type=checkbox][data-id]")) return;
   const id = Number(box.dataset.id);
   if (box.checked) {
@@ -105,10 +131,10 @@ async function loadDirectory() {
 }
 
 async function save(quiet) {
-  const cals = [...state.chosen].map(([id, name]) => ({ id, name }));
+  const cals = [...state.chosen].map(([id, name]) => ({ id, name })).filter((c) => !isBundled(c.id));
   try {
-    await toPkjs({ type: "save", cals, token: state.token });
-    if (!quiet) say("Saved. Open the app on the watch: it syncs when it starts.");
+    await toPkjs({ type: "save", cals, token: state.token, bundled: state.bundled });
+    if (!quiet) say("Saved. Open the app on the watch: it syncs when it starts. The more calendars, the fewer days offline.");
   } catch (err) { say("Could not reach the Pebble app: " + err, true); }
 }
 $("save").onclick = () => save(false);
@@ -190,6 +216,8 @@ async function unlink() {
     const saved = await toPkjs({ type: "get" });
     for (const c of saved.cals || []) state.chosen.set(c.id, c.name);
     state.token = saved.token || "";
+    if (typeof saved.bundled === "number") state.bundled = saved.bundled;
+    if (saved.offlineDays) $("offline").textContent = `Offline now: the next ${saved.offlineDays} days.`;
   } catch (err) { say("Could not read the saved settings: " + err, true); }
   render();
   await loadDirectory();

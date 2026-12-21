@@ -1,12 +1,29 @@
-// Phone side: keeps the calendars chosen in settings fresh and leaves a window of days on
-// the watch (persistent storage is only 4 KB, so it is a couple of weeks per calendar).
+// Phone side: keeps the calendars chosen in settings fresh, leaves one shared window of
+// days on the watch for offline use (persistent storage is only 4 KB), and answers the
+// watch's requests for days past that window while the phone is near.
 // Plain ES5: the phone's JS engine is old.
 
 var SITE = 'https://celebratetoday.app';
 var MAX_AGE = 24 * 3600 * 1000;      // re-check a calendar at most daily
 var CHUNK = 240;                     // must match CHUNK in calendar.c
-var STORAGE = 3800;                  // bytes of watch persist we may fill
+var STORAGE = 3700;                  // bytes of watch persist we may fill (list + window)
+var MAX_CALS = 20;                   // MAX_CUSTOM in calendar.h
+var DAY_EVENTS = 40;                 // per day, all chosen calendars (the watch adds its own)
+var LIVE_DAYS = 8;                   // days per answer to a watch request
+var LIVE_BUDGET = 8000;              // LIVE_MAX in calendar.c
+var SLOT_LIST = 0, SLOT_WINDOW = 1, SLOT_LIVE = 255;
 var MONTH_DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+// Packed into the app (resources/*.bin), in the watch's order: bit b of 'bundled' = followed.
+// Never synced: choosing one of them in settings only follows it.
+var BUNDLED_IDS = [1, 2, 7];         // International Days, Astronomy, Emoji of the Day
+var ALL_BUNDLED = 7;
+
+function isBundled(id) { return BUNDLED_IDS.indexOf(Number(id)) >= 0; }
+function chosenCals() {
+  return load('cals', []).filter(function (c) { return !isBundled(c.id); }).slice(0, MAX_CALS);
+}
+
+var mem = {};  // id -> fetched entry, in case localStorage is full
 
 function load(key, fallback) {
   try { var v = localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
@@ -17,9 +34,30 @@ function save(key, value) {
 
 // -------------------------------------------------------------------------- fetching
 
+function keepEntry(id, entry) {
+  mem[id] = entry;
+  save('cal:' + id, entry);
+}
+
+// Calls done([entry or null per calendar]).
+function fetchAll(cals, done) {
+  var results = [];
+  var pending = cals.length;
+  if (!pending) return done(results);
+  cals.forEach(function (c, i) {
+    var called = false;
+    fetchCalendar(c.id, function (entry) {
+      if (called) return;
+      called = true;
+      results[i] = entry;
+      if (--pending === 0) done(results);
+    });
+  });
+}
+
 // Calls done(payload or null). The cached copy answers while it is fresh, and when offline.
 function fetchCalendar(id, done) {
-  var entry = load('cal:' + id, null);
+  var entry = mem[id] || load('cal:' + id, null);
   if (entry && Date.now() - entry.fetched < MAX_AGE) return done(entry);
   var xhr = new XMLHttpRequest();
   xhr.open('GET', SITE + '/api/calendars/' + id + '/export.json?full=1');
@@ -33,13 +71,13 @@ function fetchCalendar(id, done) {
   function onLoad() {
     if (xhr.status === 304 && entry) {
       entry.fetched = Date.now();
-      save('cal:' + id, entry);
+      keepEntry(id, entry);
       return done(entry);
     }
     if (xhr.status === 200) {
       try {
         entry = { etag: xhr.getResponseHeader('ETag'), fetched: Date.now(), payload: JSON.parse(xhr.responseText) };
-        save('cal:' + id, entry);
+        keepEntry(id, entry);
         return done(entry);
       } catch (e) {}
     }
@@ -49,6 +87,7 @@ function fetchCalendar(id, done) {
         save('token', '');
         return fetchCalendar(id, done);
       }
+      delete mem[id];
       try { localStorage.removeItem('cal:' + id); } catch (e) {}
       return done(null);
     }
@@ -82,61 +121,63 @@ function clip(str, max) {
   return cut + '…';
 }
 function pad2(n) { return n < 10 ? '0' + n : '' + n; }
-function dayOfYear(m, d) {
-  var n = 0;
-  for (var i = 0; i < m - 1; i++) n += MONTH_DAYS[i];
-  return n + d - 1;
+
+function event(k, e, withDesc) {
+  var ev = [k, 0, 0];  // calendar index; year 0: the year filter was applied here
+  [clip(e.n, 80), e.e || '', (e.s || '').slice(0, 2), withDesc ? clip(e.d || '', 110) : ''].forEach(function (s) {
+    ev = ev.concat(utf8(s).filter(function (c) { return c !== 0; }), [0]);
+  });
+  return ev;
 }
 
-function block(events, year, withDesc, maxBytes) {
-  var out = [];
-  var kept = [];
-  for (var i = 0; i < events.length && kept.length < 24; i++) {
-    if (!events[i].y || events[i].y === year) kept.push(events[i]);
+// One day of every chosen calendar: u8 count, then per event u8 calendar index, u16 year,
+// name\0 emoji\0 scope\0 desc\0. A calendar keeps its order in settings.
+function dayBlock(payloads, key, year, withDesc, maxBytes) {
+  var out = [0];
+  var count = 0;
+  for (var k = 0; k < payloads.length; k++) {
+    var events = (payloads[k] && payloads[k].days || {})[key] || [];
+    var own = 0;
+    for (var i = 0; i < events.length && own < 24 && count < DAY_EVENTS; i++) {
+      var e = events[i];
+      if (e.y && e.y !== year) continue;
+      var ev = event(k, e, withDesc);
+      if (maxBytes && out.length + ev.length > maxBytes) { out[0] = count; return out; }  // the day must fit
+      out = out.concat(ev);
+      count++;
+      own++;
+    }
   }
-  out.push(kept.length);
-  var kept2 = 0;
-  for (var k = 0; k < kept.length; k++) {
-    var e = kept[k];
-    var ev = [0, 0];  // year 0: the year filter was applied here
-    [clip(e.n, 80), e.e || '', (e.s || '').slice(0, 2), withDesc ? clip(e.d || '', 110) : ''].forEach(function (s) {
-      ev = ev.concat(utf8(s).filter(function (c) { return c !== 0; }), [0]);
-    });
-    if (maxBytes && out.length + ev.length > maxBytes) break;  // a single day must fit its slot
-    out = out.concat(ev);
-    kept2++;
-  }
-  out[0] = kept2;
+  out[0] = count;
   return out;
 }
 
-// The window blob for one calendar: today - 1 onwards, as many days as fit in `budget`.
-// The watch indexes days with a fixed 366-day table, so blocks follow that table: in a
-// year without Feb 29 an empty block stands in for it.
-function windowBlob(payload, budget) {
-  var day = new Date();
-  day.setDate(day.getDate() - 1);
-  var start = { m: day.getMonth() + 1, d: day.getDate() };
+// A window blob: u8 start month, u8 start day, u8 ndays, u8 start year - 2000,
+// u16 offset[ndays + 1], blocks. Starts at `start`, as many days as fit in `budget`. The watch
+// indexes days with a fixed 366-day table, so in a year without Feb 29 an empty block stands
+// in for it.
+function windowBlob(payloads, start, maxDays, budget, withDesc) {
+  var day = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  var head = [day.getMonth() + 1, day.getDate(), 0, day.getFullYear() - 2000];
   var blocks = [];
   var size = 4 + 2;
-  var cap = budget - size - 2 - 4;
   var prev = null;
-  for (var n = 0; n < 30; n++) {
+  for (var n = 0; n < maxDays; n++) {
     var m = day.getMonth() + 1, d = day.getDate();
     if (prev && prev.m === 2 && prev.d === 28 && m === 3 && d === 1) {
       blocks.push([0]);  // Feb 29 does not exist this year
       size += 3;
     }
     var key = pad2(m) + '-' + pad2(d);
-    // Descriptions are long: only today's and tomorrow's fit in 4 KB next to two weeks of names.
-    var b = block((payload.days || {})[key] || [], day.getFullYear(), n === 1 || n === 2, n === 0 ? cap : 0);
+    var b = dayBlock(payloads, key, day.getFullYear(), withDesc(n), n === 0 ? budget - size - 2 - 4 : 0);
     if (size + 2 + b.length > budget && n >= 1) break;
     blocks.push(b);
     size += 2 + b.length;
     prev = { m: m, d: d };
     day.setDate(day.getDate() + 1);
   }
-  var out = [start.m, start.d, blocks.length, 0];
+  head[2] = blocks.length;
+  var out = head;
   var pos = 4 + 2 * (blocks.length + 1);
   blocks.forEach(function (b) {
     out.push(pos & 255, pos >> 8);
@@ -149,12 +190,11 @@ function windowBlob(payload, budget) {
 
 function u32(n) { return [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255]; }
 
-function listBlob(cals) {
-  var out = [cals.length];
+// u8 n, u8 followed bundled calendars, then per calendar u32 synced + name\0.
+function listBlob(cals, bundled) {
+  var out = [cals.length, bundled & ALL_BUNDLED];
   cals.forEach(function (c) {
-    out = out.concat(u32(c.id), u32(c.synced || 0));
-    var name = utf8(clip(c.name || '', 22));
-    for (var i = 0; i < 24; i++) out.push(i < name.length ? name[i] : 0);
+    out = out.concat(u32(c.synced || 0), utf8(clip(c.name || '', 22)).filter(function (x) { return x !== 0; }), [0]);
   });
   return out;
 }
@@ -165,11 +205,25 @@ var queue = [];
 var sending = false;
 var generation = 0;  // a newer sync replaces whatever an older one still had to send
 
-function enqueue(slot, bytes) {
+function chunks(slot, bytes) {
+  var items = [];
   for (var off = 0; off < bytes.length || off === 0; off += CHUNK) {
-    queue.push({ SLOT: slot, OFFSET: off, TOTAL: bytes.length, DATA: bytes.length ? bytes.slice(off, off + CHUNK) : [0] });
+    items.push({ SLOT: slot, OFFSET: off, TOTAL: bytes.length, DATA: bytes.length ? bytes.slice(off, off + CHUNK) : [0] });
     if (!bytes.length) break;
   }
+  return items;
+}
+
+function enqueue(slot, bytes) {
+  queue = queue.concat(chunks(slot, bytes));
+  pump();
+}
+
+// Live days jump the queue (someone is looking at the watch) and replace an older answer.
+function enqueueLive(bytes) {
+  var busy = sending ? queue.slice(0, 1) : [];
+  var rest = queue.slice(busy.length).filter(function (it) { return it.SLOT !== SLOT_LIVE; });
+  queue = busy.concat(chunks(SLOT_LIVE, bytes), rest);
   pump();
 }
 
@@ -188,41 +242,51 @@ function pump(retries) {
   });
 }
 
+function payloadsOf(results) {
+  return results.map(function (r) { return (r && r.payload) || null; });
+}
+
 function sync() {
   var mine = ++generation;
-  queue = [];
-  var chosen = load('cals', []).slice(0, 5);
-  var budget = Math.floor(STORAGE / Math.max(chosen.length, 1)) - 6;
-  var pending = chosen.length;
-  var results = [];
-  function finish() {
+  queue = queue.filter(function (it) { return it.SLOT === SLOT_LIVE; });
+  var chosen = chosenCals();
+  fetchAll(chosen, function (results) {
     if (mine !== generation) return;  // superseded by a newer sync
-    var list = chosen.map(function (c, k) {
+    var list = listBlob(chosen.map(function (c, k) {
       var r = results[k];
-      return { id: c.id, name: (r && r.payload && r.payload.name) || c.name, synced: r ? Math.floor(r.fetched / 1000) : 0 };
-    });
-    // windows first, the list (with its "synced" dates) last, and every unused slot emptied
-    for (var k = 0; k < 5; k++) {
-      var r = results[k];
-      if (k < chosen.length && r) {
-        try { enqueue(k + 1, windowBlob(r.payload, budget)); } catch (e) { enqueue(k + 1, []); }
-      } else {
-        enqueue(k + 1, []);
-      }
+      return { name: (r && r.payload && r.payload.name) || c.name, synced: r ? Math.floor(r.fetched / 1000) : 0 };
+    }), load('bundled', ALL_BUNDLED));
+    // From yesterday on. Descriptions are long (the watch gets them live when the phone is
+    // near): today's only stay offline if a week of names still fits.
+    var start = new Date();
+    start.setDate(start.getDate() - 1);
+    var win = [];
+    if (chosen.length) {
+      try {
+        var budget = STORAGE - list.length;
+        win = windowBlob(payloadsOf(results), start, 60, budget, function (n) { return n === 1; });
+        if (win[2] < 8) win = windowBlob(payloadsOf(results), start, 60, budget, function () { return false; });
+      } catch (e) { win = []; }
     }
-    enqueue(0, listBlob(list));
-  }
-  if (!pending) return finish();
-  chosen.forEach(function (c, i) {
-    var called = false;
-    fetchCalendar(c.id, function (entry) {
-      if (called) return;
-      called = true;
-      results[i] = entry;
-      if (--pending === 0) finish();
-    });
+    save('offlineDays', win.length ? win[2] - 1 : 0);
+    enqueue(SLOT_WINDOW, win);  // the window first, the list (with its "synced" dates) last
+    enqueue(SLOT_LIST, list);
   });
 }
+
+// The watch asks for a day past its window: send it and the days after, with descriptions.
+Pebble.addEventListener('appmessage', function (e) {
+  var r = e && e.payload && e.payload.REQUEST;
+  if (!r) return;
+  r = Number(r);
+  var start = new Date(Math.floor(r / 10000), Math.floor(r / 100) % 100 - 1, r % 100);
+  start.setDate(start.getDate() - 1);  // one back, for the Up button
+  fetchAll(chosenCals(), function (results) {
+    try {
+      enqueueLive(windowBlob(payloadsOf(results), start, LIVE_DAYS, LIVE_BUDGET, function () { return true; }));
+    } catch (err) {}
+  });
+});
 
 // ------------------------------------------------------------------ settings page
 // The settings page (config.html, bundled in the app) reads and writes the choices here.
@@ -232,15 +296,16 @@ Pebble.addEventListener('ready', sync);
 Pebble.addEventListener('configmessage', function (e) {
   var m = (e && (e.message || e.data)) || e || {};
   if (m.type === 'save') {
-    var next = (m.cals || []).slice(0, 5).map(function (c) { return { id: c.id, name: c.name }; });
+    var next = (m.cals || []).filter(function (c) { return !isBundled(c.id); }).slice(0, MAX_CALS).map(function (c) { return { id: c.id, name: c.name }; });
     var keep = {};
     next.forEach(function (c) { keep[c.id] = true; });
     load('cals', []).forEach(function (c) {
-      if (!keep[c.id]) { try { localStorage.removeItem('cal:' + c.id); } catch (err) {} }
+      if (!keep[c.id]) { delete mem[c.id]; try { localStorage.removeItem('cal:' + c.id); } catch (err) {} }
     });
     save('cals', next);
     save('token', m.token || '');
+    if (typeof m.bundled === 'number') save('bundled', m.bundled & ALL_BUNDLED);
     sync();
   }
-  e.respond({ cals: load('cals', []), token: load('token', ''), ok: true });
+  e.respond({ cals: load('cals', []), token: load('token', ''), bundled: load('bundled', ALL_BUNDLED), offlineDays: load('offlineDays', null), ok: true });
 });
