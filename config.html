@@ -13,6 +13,7 @@
   li .emoji { font-size: 1.5rem; }
   li .name { flex: 1; } li small { display: block; color: GrayText; }
   input[type=checkbox] { width: 1.2rem; height: 1.2rem; }
+  select { font-size: 1rem; padding: 8px; width: 100%; box-sizing: border-box; }
   input[type=search] { width: 100%; box-sizing: border-box; padding: 9px; font-size: 1rem; margin-bottom: 8px; }
   button { font-size: 1rem; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--accent); background: transparent; color: inherit; margin: 4px 6px 4px 0; }
   button.primary { background: var(--accent); color: #fff; }
@@ -25,11 +26,11 @@
 
 <section>
   <h2>Built into the app</h2>
-  <p>On the watch already and work without your phone.</p>
+  <p>On the watch already and work without your phone (in English).</p>
   <ul id="bundled"></ul>
 </section>
 
-<p>Follow up to <span id="max">20</span> more below. The next days of all of them are kept on the watch for offline use; further ahead, the watch asks your phone.
+<p>Follow up to <span id="max">20</span> more below (My today counts as one). The next days of all of them are kept on the watch for offline use; further ahead, the watch asks your phone.
   <span id="offline"></span></p>
 
 <section id="account">
@@ -41,6 +42,14 @@
   <h2>Public calendars</h2>
   <input id="search" type="search" placeholder="Search calendars" autocomplete="off">
   <ul id="directory"><li><p>Loading…</p></li></ul>
+</section>
+
+<section>
+  <h2>Language</h2>
+  <select id="lang">
+    <option value="">Automatic</option>
+  </select>
+  <p class="hint" id="lang-hint">Day names and descriptions come in this language where celebratetoday.app has them translated, otherwise in English. Automatic uses the language saved on your linked account, else the watch's.</p>
 </section>
 
 <div id="status"><button id="save" class="primary">Save to watch</button><span id="msg" class="hint"></span></div>
@@ -56,11 +65,38 @@ const BUNDLED = [
 ];
 const isBundled = (id) => BUNDLED.some((b) => b.id === id);
 const $ = (id) => document.getElementById(id);
-const state = { bundled: 7, chosen: new Map(), token: "", acct: "", mine: [], directory: [], open: new Set() };
+const state = { bundled: 7, chosen: new Map(), token: "", acct: "", mine: [], directory: [], open: new Set(), lang: "" };
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const say = (text, err) => { $("msg").textContent = text; $("msg").className = "hint" + (err ? " err" : ""); };
 const toPkjs = (message) => Pebble.sendMessage("pkjs", message);
+
+// celebratetoday.app's content languages (config.LANGUAGES on the site). The watch's system
+// font draws Latin (accents included) only; the others need a matching language pack.
+const LANGUAGES = [
+  ["en", "English"], ["lt", "Lietuvių"], ["lv", "Latviešu"], ["et", "Eesti"], ["pl", "Polski"],
+  ["cs", "Čeština"], ["sk", "Slovenčina"], ["hu", "Magyar"], ["hr", "Hrvatski"],
+  ["bg", "Български", true], ["el", "Ελληνικά", true], ["sv", "Svenska"], ["fi", "Suomi"],
+  ["es", "Español"], ["pt", "Português"], ["de", "Deutsch"], ["fr", "Français"],
+  ["it", "Italiano"], ["ja", "日本語", true], ["zh-Hans", "简体中文", true], ["ko", "한국어", true],
+  ["id", "Bahasa Indonesia"], ["th", "ไทย", true],
+];
+const NEEDS_PACK = new Set(LANGUAGES.filter((l) => l[2]).map((l) => l[0]));
+const PACK_HINT = " The watch needs a language pack for this script, or it shows boxes in place of letters.";
+function renderLanguage(watchLang) {
+  const select = $("lang");
+  select.options[0].textContent = "Automatic" + (watchLang ? ` (watch: ${watchLang})` : "");
+  for (const [code, name, pack] of LANGUAGES) {
+    const o = document.createElement("option");
+    o.value = code; o.lang = code; o.textContent = name + (pack ? " (language pack)" : "");
+    select.appendChild(o);
+  }
+  select.value = state.lang;
+  const base = $("lang-hint").textContent;
+  const hint = () => { $("lang-hint").textContent = base + (NEEDS_PACK.has(select.value) ? PACK_HINT : ""); };
+  select.onchange = () => { state.lang = select.value; hint(); say(""); };
+  hint();
+}
 
 function row(c, extra) {
   const checked = state.chosen.has(c.id) ? "checked" : "";
@@ -79,17 +115,26 @@ function renderDirectory() {
     || "<li><p>No public calendars match.</p></li>";
 }
 
+// "My today" is calendar id 0 to the phone: every calendar the account subscribes to, merged.
+const MY_TODAY = 0;
+function myTodayRow() {
+  const checked = state.chosen.has(MY_TODAY) ? "checked" : "";
+  return `<ul><li><label><input type="checkbox" data-id="${MY_TODAY}" data-name="My today" ${checked}>
+    <span class="emoji">⭐</span>
+    <span class="name">My today<small>Every calendar you subscribe to, in one list. Pick them at ${SITE.replace("https://", "")}/mytoday.</small></span></label></li></ul>`;
+}
+
 function renderAccount() {
   const body = $("account-body");
   if (state.token && state.mine.length) {
     body.innerHTML = `<p>Linked to <b>@${esc(state.acct)}</b> (including private calendars).
-      <button id="unlink">Unlink this phone</button></p><ul>${state.mine.filter((c) => !isBundled(c.id)).map((c) => row(c, c.visibility === "private" ? " · private" : "")).join("")}</ul>`;
+      <button id="unlink">Unlink this phone</button></p>${myTodayRow()}<ul>${state.mine.filter((c) => !isBundled(c.id)).map((c) => row(c, c.visibility === "private" ? " · private" : "")).join("")}</ul>`;
     $("unlink").onclick = unlink;
   } else if (state.token) {
-    body.innerHTML = `<p>Linked to <b>@${esc(state.acct || "your account")}</b>, but there are no calendars yet. Make one on celebratetoday.app. <button id="unlink">Unlink</button></p>`;
+    body.innerHTML = `<p>Linked to <b>@${esc(state.acct || "your account")}</b>. You have no calendars of your own yet; make one on celebratetoday.app. <button id="unlink">Unlink</button></p>${myTodayRow()}`;
     $("unlink").onclick = unlink;
   } else {
-    body.innerHTML = `<p>Link your account to use your own calendars, private ones too.</p><button id="link">Link my account</button><div id="linking"></div>`;
+    body.innerHTML = `<p>Link your account to use your own calendars, private ones too, and <b>My today</b>: every calendar you subscribe to, in one list.</p><button id="link">Link my account</button><div id="linking"></div>`;
     $("link").onclick = link;
   }
 }
@@ -131,9 +176,11 @@ async function loadDirectory() {
 }
 
 async function save(quiet) {
-  const cals = [...state.chosen].map(([id, name]) => ({ id, name })).filter((c) => !isBundled(c.id));
+  // My today goes first, so it is the first followed calendar on the watch
+  const cals = [...state.chosen].map(([id, name]) => ({ id, name })).filter((c) => !isBundled(c.id))
+    .sort((a, b) => (b.id === MY_TODAY) - (a.id === MY_TODAY));
   try {
-    await toPkjs({ type: "save", cals, token: state.token, bundled: state.bundled });
+    await toPkjs({ type: "save", cals, token: state.token, bundled: state.bundled, lang: state.lang });
     if (!quiet) say("Saved. Open the app on the watch: it syncs when it starts. The more calendars, the fewer days offline.");
   } catch (err) { say("Could not reach the Pebble app: " + err, true); }
 }
@@ -212,13 +259,18 @@ async function unlink() {
 
 (async function start() {
   $("max").textContent = MAX;
+  let watchLang = "";
   try {
     const saved = await toPkjs({ type: "get" });
     for (const c of saved.cals || []) state.chosen.set(c.id, c.name);
     state.token = saved.token || "";
     if (typeof saved.bundled === "number") state.bundled = saved.bundled;
     if (saved.offlineDays) $("offline").textContent = `Offline now: the next ${saved.offlineDays} days.`;
+    state.lang = saved.lang || "";
+    watchLang = saved.watchLang || "";
+    if (!state.token) state.chosen.delete(MY_TODAY);  // unlinked meanwhile: it cannot fetch
   } catch (err) { say("Could not read the saved settings: " + err, true); }
+  renderLanguage(watchLang);
   render();
   await loadDirectory();
   await loadMine();

@@ -26,8 +26,19 @@ each with its key emoji, and the next days a button press away. Sister repo of
   refreshes them and leaves the next days of all of them on the watch for offline use (how many
   depends on how busy they are; settings shows it). Further ahead, the watch asks the phone, and
   a day it cannot get shows the built-in calendars with "(phone)" next to the date.
+- **My today.** Link your account in the settings and tick My today: one list of everything
+  in the calendars you subscribe to on [celebratetoday.app/mytoday](https://celebratetoday.app/mytoday),
+  private ones included. It counts as one of the 20 and comes first among them in the menu.
 - **All.** The app opens on today from every followed calendar together, each event labelled
   with its calendar. Back shows the calendar menu (All, then each followed calendar).
+- **Language.** Day names and descriptions come translated where celebratetoday.app has
+  them, otherwise in English. By default the phone sends the watch's language
+  (`Accept-Language`), which the site ranks below the language saved on a linked account;
+  a language picked in the settings goes in the URL (`lang=`) and wins. Changing either
+  refetches the calendars. The built-in calendars stay English.
+  The watch's system font draws Latin with every accent the Latin-script languages use
+  (Lithuanian, Latvian, Polish, Czech, Hungarian, Croatian...); Bulgarian (Cyrillic), Greek,
+  Japanese, Chinese, Korean and Thai need a matching language pack on the watch, or show boxes.
 - **Buttons.** Up / Down: previous / next day. Select: next event of the day. Hold Select: its description.
 - **Emoji** need firmware 4.33 or newer; older firmware shows the names only.
 
@@ -69,7 +80,15 @@ Calendars come from the website's export, `GET /api/calendars/<id>/export.json?f
   Past the window the watch sends `REQUEST` (yyyymmdd) and the phone answers with 8 days in the
   same format, kept in RAM only. A calendar the phone could not fetch shows "Needs your phone".
 
-Private calendars need the account link in settings: the phone fetches them with that token.
+- **My today**: the phone asks `GET /mytoday.json?date=YYYY-MM-DD` with the linked token
+  (`Authorization: Bearer`) one day per request, keeps the answers for an hour (ETag), and
+  merges them in like any other calendar. The site has already merged the subscriptions and
+  kept only this year's floating days. The offline window ends after its first two weeks
+  (yesterday on); the days after come live like any other. Not linked, or unlinked on the
+  site, shows "My today: link phone"; no subscriptions shows "My today: no calendars".
+
+Private calendars need a linked account (Link my account in the settings); the watch itself
+has no login.
 
 ## Release
 
