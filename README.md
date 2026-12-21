@@ -40,6 +40,7 @@ each with its key emoji, and the next days a button press away. Sister repo of
   (Lithuanian, Latvian, Polish, Czech, Hungarian, Croatian...); Bulgarian (Cyrillic), Greek,
   Japanese, Chinese, Korean and Thai need a matching language pack on the watch, or show boxes.
 - **Buttons.** Up / Down: previous / next day. Select: next event of the day. Hold Select: its description.
+  A description left out of the offline days to save space comes from the phone when it is near.
 - **Emoji** need firmware 4.33 or newer; older firmware shows the names only.
 
 Install the `.pbw` from the [releases](https://github.com/Granitosaurus/celebratetoday-pebble/releases).

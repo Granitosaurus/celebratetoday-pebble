@@ -26,6 +26,9 @@ Made for the new Pebble Time 2 and Pebble Round 2.
 
 Free and open source (AGPL). Event data comes from celebratetoday.app calendars.
 
+## Release notes (2.1.1)
+Descriptions of followed calendars no longer go missing: when one was left out of the offline days to save space, holding Select fetches it from your phone.
+
 ## Release notes (2.1.0)
 International Days, Astronomy and Emoji of the Day are built in, and the new All view shows every calendar you follow together. Unfollow any built-in calendar in settings. Follow up to 20 calendars (was 5); days past the offline window come from your phone on demand. Link your account for My today, every calendar you subscribe to in one list. Day names and descriptions come in your watch's language where celebratetoday.app has a translation, or pick one in settings.
 

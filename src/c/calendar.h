@@ -56,6 +56,8 @@ bool calendar_add(Day *day, int source, int month, int mday, int year);
 // not fetched live.
 bool custom_add(Day *day, int source, int month, int mday, int year);
 void day_free(Day *day);
+// True when the phone's live answer (with descriptions) has that date.
+bool live_covers(int month, int mday, int year);
 
 // Stores a chunk of a blob from the phone. True when it completed the blob.
 bool blob_store_chunk(int slot, int offset, int total, const uint8_t *data, int len);

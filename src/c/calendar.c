@@ -187,13 +187,24 @@ static bool lookup(const uint8_t *w, int len, int month, int mday, int year, int
   return *from <= *to && *to <= len;  // damaged: say "not on the watch", not "no events"
 }
 
+static bool live_lookup(int month, int mday, int year, int *from, int *to) {
+  return s_live && s_live_got == s_live_len && lookup(s_live, s_live_len, month, mday, year, from, to);
+}
+
+bool live_covers(int month, int mday, int year) {
+  int from, to;
+  return live_lookup(month, mday, year, &from, &to);
+}
+
 bool custom_add(Day *day, int source, int month, int mday, int year) {
   int from, to;
   const uint8_t *w;
-  if (window_open() && lookup(s_win, s_win_len, month, mday, year, &from, &to)) {
-    w = s_win;
-  } else if (s_live && s_live_got == s_live_len && lookup(s_live, s_live_len, month, mday, year, &from, &to)) {
+  // Live days first: the phone sent them on request, with every description (the offline
+  // window drops descriptions when they cost days), in the same event order.
+  if (live_lookup(month, mday, year, &from, &to)) {
     w = s_live;
+  } else if (window_open() && lookup(s_win, s_win_len, month, mday, year, &from, &to)) {
+    w = s_win;
   } else {
     return false;
   }
